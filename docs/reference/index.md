@@ -63,16 +63,29 @@ Closing the mic stream is bounded at 3 s (`recorder.py:STOP_TIMEOUT_SECONDS`):
 PortAudio's stop call can deadlock against the CoreAudio HAL IO thread, which
 used to freeze the app at `🔴` on PTT release and kill all hotkeys. If the
 close hangs, the stream is abandoned (the log shows
-`[recorder] stream stop hung`), the audio captured so far is still transcribed
-and typed, and the next dictation opens a fresh stream.
+`[recorder] stream stop hung`) and the audio captured so far is still
+transcribed and typed. An abandoned stream keeps the microphone physically open
+(the macOS mic indicator stays on) and can't be closed from inside the
+process, so the bundled app then **restarts itself** to release the mic (a
+*"Microphone stuck open"* notification, log line
+`mic stream wedged open; restarting`). From a source checkout it shows a
+sticky `⚠` instead — quit and relaunch.
 
 Opening the stream is bounded too, at 5 s (`recorder.py:OPEN_TIMEOUT_SECONDS`):
 an abandoned close can keep holding the CoreAudio HAL mutex, and the next open
 would block on it forever. A hung open surfaces as a sticky `⚠` with
-*"Opening the microphone hung"* in the `Status:` item instead of silently
-freezing — quit and relaunch the app to recover the audio system. Hotkeys keep
+*"Opening the microphone hung"* instead of silently freezing; like a hung
+close, it triggers the automatic restart (or a sticky `⚠` from source). Hotkeys keep
 working throughout: the press handler only flips state and hands the mic open
 to a background thread, so a wedged open can no longer freeze the event tap.
+
+The mic is only open while Right Option is physically held. Besides the
+key-up event, a watchdog reads the key's hardware state
+(`CGEventSourceKeyState`) every 100 ms during a recording; if the key reads
+as up for ~0.3 s — a key-up the event tap missed — the recording ends through
+the normal release path (log: `[ptt] key-up event missed`). If the key state
+can't be read at press time, the log says `key state unreadable` and that
+recording relies on the key-up event alone.
 
 ## Module map
 

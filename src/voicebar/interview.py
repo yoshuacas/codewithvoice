@@ -87,6 +87,11 @@ class InterviewSession:
         self._thread.start()
         return self.txt_path
 
+    @property
+    def mic_wedged(self) -> bool:
+        """True if closing the mic hung and the stream was abandoned open."""
+        return self._recorder.wedged
+
     def stop(self) -> Path | None:
         """Stop recording, flush the final partial chunk, return the transcript path."""
         if self._thread is None:

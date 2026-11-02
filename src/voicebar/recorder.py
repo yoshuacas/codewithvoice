@@ -58,6 +58,11 @@ class Recorder:
         self._timer: threading.Timer | None = None
         self.clipped = False
         self.error: str | None = None
+        # Set once a stream close or open hangs in CoreAudio. An abandoned
+        # stream keeps the microphone physically open (macOS shows the mic
+        # indicator) and can't be closed from this process — the app must
+        # restart to release it. See app.py:_recover_wedged_mic.
+        self.wedged = False
 
     def _open_stream(self, samplerate: int) -> sd.InputStream:
         # Per-stream accept flag: an abandoned stream (see stop_internal) may
@@ -102,6 +107,7 @@ class Recorder:
         opener.join(OPEN_TIMEOUT_SECONDS)
         if opener.is_alive():
             accept["accept"] = False  # a late open must not capture anything
+            self.wedged = True
             raise StreamOpenTimeout(
                 f"Opening the microphone hung for {OPEN_TIMEOUT_SECONDS:.0f}s "
                 "(audio system wedged?) — quit and relaunch the app"
@@ -175,6 +181,7 @@ class Recorder:
         if closer.is_alive():
             if accept is not None:
                 accept["accept"] = False  # drop anything the wedged stream still delivers
+            self.wedged = True  # the mic stays open until the process exits
             print(
                 "[recorder] stream stop hung (CoreAudio deadlock?); "
                 "abandoning the stream and keeping captured audio",

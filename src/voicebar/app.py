@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+import subprocess
 import threading
 import time
 from pathlib import Path
@@ -9,7 +11,7 @@ from PyObjCTools import AppHelper
 
 from . import bundle, login_item
 from .engine import asr, tts
-from .hotkeys import HotkeyManager
+from .hotkeys import HotkeyManager, right_option_down
 from .inject import inject_text, type_text
 from .interview import InterviewSession
 from .playback import play_async
@@ -39,6 +41,11 @@ ICON_BUSY = "⏳"
 ICON_OK = "✓"
 ICON_WARN = "⚠"
 ICON_EMPTY = "∅"
+
+# PTT watchdog: how often to read the physical Right Option state while
+# recording, and how many consecutive "up" reads end the recording (~0.3 s).
+PTT_WATCHDOG_INTERVAL = 0.1
+PTT_WATCHDOG_UP_POLLS = 3
 
 
 def _models_cached() -> bool:
@@ -80,6 +87,13 @@ class VoiceBarApp(rumps.App):
         self._ptt_state = "idle"
         self._ptt_release_pending = False
         self._ptt_lock = threading.Lock()
+        # Each press gets a generation number so a watchdog from an earlier
+        # press can't stop a later one. _ptt_key_probe_ok records whether the
+        # HID key-state read agreed the key was down at press time; only then
+        # is the watchdog trusted to end a recording.
+        self._ptt_gen = 0
+        self._ptt_key_probe_ok = False
+        self._restarting = False
         self._interview: InterviewSession | None = None
         self._engines_ready = False
         self._load_seconds = 0.0
@@ -238,8 +252,12 @@ class VoiceBarApp(rumps.App):
                 path = session.stop()
             except Exception as e:  # noqa: BLE001
                 self._warn("Interview save failed", str(e))
+                if session.mic_wedged:
+                    self._recover_wedged_mic()
                 return
             AppHelper.callAfter(self._on_interview_saved, path)
+            if session.mic_wedged:
+                self._recover_wedged_mic()
 
         threading.Thread(target=_finish, daemon=True).start()
 
@@ -325,6 +343,8 @@ class VoiceBarApp(rumps.App):
                 return
             self._ptt_state = "starting"
             self._ptt_release_pending = False
+            self._ptt_gen += 1
+            self._ptt_key_probe_ok = right_option_down() is True
         threading.Thread(target=self._begin_ptt, daemon=True).start()
 
     def _begin_ptt(self) -> None:
@@ -333,6 +353,9 @@ class VoiceBarApp(rumps.App):
         except Exception as e:  # noqa: BLE001
             with self._ptt_lock:
                 self._ptt_state = "idle"
+            if self.recorder.wedged:
+                self._recover_wedged_mic()
+                return
             self._warn(
                 "Microphone error",
                 f"{e}. Grant Microphone permission in System Settings.",
@@ -358,11 +381,91 @@ class VoiceBarApp(rumps.App):
                 if streamer is not None:
                     streamer.start()  # just spawns a thread; safe under the lock
                 finish_now = False
+                gen, watch = self._ptt_gen, self._ptt_key_probe_ok
+        if not finish_now:
+            if watch:
+                threading.Thread(
+                    target=self._ptt_watchdog, args=(gen,), daemon=True
+                ).start()
+            else:
+                print(
+                    "[ptt] key state unreadable; recording relies on the "
+                    "key-up event alone",
+                    flush=True,
+                )
         if finish_now:
             self._set_title(ICON_BUSY)
             self._finish_ptt(None)
             return
         self._set_title(ICON_REC)
+
+    def _ptt_watchdog(self, gen: int) -> None:
+        """Never keep the mic open while Right Option isn't physically held.
+
+        The event tap can miss a key-up (tap disabled by a slow callback,
+        secure input, a focus switch mid-press). Without this, the recording
+        would run, mic open, until the next press. Polls the HID key state
+        and runs the normal release path once the key has read as up for
+        PTT_WATCHDOG_UP_POLLS consecutive polls.
+        """
+        up_polls = 0
+        while True:
+            time.sleep(PTT_WATCHDOG_INTERVAL)
+            with self._ptt_lock:
+                if self._ptt_gen != gen or self._ptt_state != "recording":
+                    return  # released normally (or a newer press owns it)
+            if right_option_down() is False:
+                up_polls += 1
+            else:
+                up_polls = 0
+            if up_polls >= PTT_WATCHDOG_UP_POLLS:
+                print("[ptt] key-up event missed; stopping recording", flush=True)
+                self._hotkeys.reset_ptt()
+                self._on_ptt_up()
+                return
+
+    def _recover_wedged_mic(self) -> None:
+        """A stream close/open hung in CoreAudio and the stream was abandoned
+        — still holding the mic open. It can't be closed from this process,
+        so restart the app to release the microphone."""
+        if self._restarting:
+            return
+        self._restarting = True
+        print("[recorder] mic stream wedged open; restarting to release it", flush=True)
+        if not bundle.is_bundled():
+            self._warn(
+                "Microphone stuck open",
+                "CoreAudio wedged the mic stream. Quit and relaunch to release it.",
+                sticky=True,
+            )
+            return
+        _notify(
+            "Microphone stuck open",
+            "The audio system wedged the mic stream. Restarting CodeWithVoice to release it.",
+        )
+        from Foundation import NSBundle
+
+        app_path = str(NSBundle.mainBundle().bundlePath())
+        # Relaunch through LaunchServices (keeps the bundle's TCC identity)
+        # once this process is gone; `open` would just re-activate us if we
+        # were still alive.
+        subprocess.Popen(
+            [
+                "/bin/sh",
+                "-c",
+                'while kill -0 "$1" 2>/dev/null; do sleep 0.2; done; open "$2"',
+                "relaunch",
+                str(os.getpid()),
+                app_path,
+            ],
+            start_new_session=True,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        # Hard exit: a thread is deadlocked inside CoreAudio, so a graceful
+        # shutdown could hang; process exit is what releases the device.
+        threading.Timer(1.0, os._exit, args=(0,)).start()
 
     def _on_stream_delta(self, text: str) -> None:
         if not type_text(text):
@@ -406,6 +509,8 @@ class VoiceBarApp(rumps.App):
         finally:
             with self._ptt_lock:
                 self._ptt_state = "idle"
+            if self.recorder.wedged:
+                self._recover_wedged_mic()
 
     def _asr_and_inject(
         self, wav: bytes, clipped: bool, streamer: StreamingTranscriber | None

@@ -4,6 +4,24 @@ from typing import Callable
 
 from pynput import keyboard
 
+# macOS virtual keycode for Right Option (kVK_RightOption).
+RIGHT_OPTION_KEYCODE = 61
+
+
+def right_option_down() -> bool | None:
+    """Physical state of Right Option from the HID system, independent of the
+    event tap. None if it can't be read. A cheap, non-blocking call."""
+    try:
+        import Quartz
+
+        return bool(
+            Quartz.CGEventSourceKeyState(
+                Quartz.kCGEventSourceStateHIDSystemState, RIGHT_OPTION_KEYCODE
+            )
+        )
+    except Exception:  # noqa: BLE001
+        return None
+
 
 def _warm_ax_trust() -> None:
     """Resolve HIServices.AXIsProcessTrusted once, on the calling thread.
@@ -61,8 +79,14 @@ class HotkeyManager:
             except Exception as e:  # noqa: BLE001
                 print(f"[hotkeys] on_ptt_up error: {e}", flush=True)
 
+    def reset_ptt(self) -> None:
+        """Forget a press whose key-up event never arrived (see
+        app.py:_ptt_watchdog), so the next press starts a new recording."""
+        self._ptt_active = False
+
     def start(self) -> None:
         _warm_ax_trust()
+        right_option_down()  # import Quartz now, not on the event-tap thread
         self._ptt_listener = keyboard.Listener(
             on_press=self._on_press, on_release=self._on_release
         )
