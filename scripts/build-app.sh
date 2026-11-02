@@ -62,7 +62,7 @@ for script in "$RES/python/bin/codewithvoice" "$RES/python/bin/codewithvoice-spe
   mod="voicebar.__main__"; [[ "$name" == "codewithvoice-speak" ]] && mod="voicebar.speak_cli"
   cat > "$script" <<WRAP
 #!/bin/sh
-exec "\$(dirname "\$0")/python3.12" -B -m $mod "\$@"
+exec "\$(dirname "\$0")/python3.12" -B -s -m $mod "\$@"
 WRAP
   chmod +x "$script"
 done

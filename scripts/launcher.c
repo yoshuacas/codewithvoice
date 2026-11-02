@@ -105,6 +105,11 @@ int main(int argc, char **argv) {
     setenv("PYTHONHOME", pyhome, 1);
     /* Never write .pyc inside the bundle: breaks the codesign resource seal. */
     setenv("PYTHONDONTWRITEBYTECODE", "1", 1);
+    /* Only load the bundle's own site-packages: a `pip install --user` into
+     * ~/.local (e.g. a newer numpy) otherwise shadows the locked deps and the
+     * app dies at import. Env vars (not -s) so multiprocessing children inherit. */
+    setenv("PYTHONNOUSERSITE", "1", 1);
+    unsetenv("PYTHONPATH");
 
     char libpython[PATH_MAX];
     snprintf(libpython, sizeof(libpython), "%s/lib/libpython3.12.dylib", pyhome);

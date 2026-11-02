@@ -113,6 +113,12 @@ working:
   destroys the stream even when the open fails — rotates at 5 MB, and sets
   `PYTHONUNBUFFERED` so a crash doesn't swallow buffered lines. Keep this when
   touching `scripts/launcher.c`.
+- The bundled interpreter must ignore the user's environment: the launcher
+  sets `PYTHONNOUSERSITE=1` and unsets `PYTHONPATH`, bin scripts pass `-s`.
+  python-build-standalone is a non-framework build, so its user site is
+  `~/.local/lib/python3.12/site-packages`; a `pip install --user` there
+  (observed 2026-10-16: numpy 2.5.3) shadowed the locked numpy and the app
+  died at import (`Numba needs NumPy 2.4 or less`) before showing any icon.
 - `en_core_web_sm` is pre-installed at build time — misaki (kokoro's G2P)
   otherwise runs `pip install` at runtime, which fails inside the bundle.
 - Signing: the script auto-uses a keychain identity named `CodeWithVoice
