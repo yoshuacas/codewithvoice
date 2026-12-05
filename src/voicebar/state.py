@@ -7,7 +7,24 @@ CONFIG_DIR = Path.home() / ".config" / "codewithvoice"
 LEGACY_CONFIG_DIR = Path.home() / ".config" / "gemma-voicebar"
 CONFIG_PATH = CONFIG_DIR / "config.json"
 
-DEFAULT_CONFIG = {"voice": "af_heart", "live_typing": True, "mute_summaries": False}
+DEFAULT_CONFIG = {
+    "voice": "af_heart",
+    "live_typing": True,
+    "mute_summaries": False,
+    # Input device name; None follows the macOS default input.
+    "input_device": None,
+    # The Flow Bar overlay (overlay.py) and whether screen capture can see it.
+    "overlay": True,
+    "overlay_hidden_from_capture": True,
+    # Short system sounds when recording starts and stops.
+    "sounds": False,
+    # Whisper model repo (engine/asr.py:MODELS) and language code; "auto"
+    # detects the language per clip.
+    "asr_model": "mlx-community/whisper-small-mlx-q4",
+    "language": "en",
+    # Save each dictation's audio + text for benchmarking (clips.py).
+    "save_clips": False,
+}
 
 
 def load_config() -> dict:

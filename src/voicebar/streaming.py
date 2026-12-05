@@ -67,13 +67,19 @@ class StreamingTranscriber:
         self,
         recorder: Recorder,
         engine_lock: threading.Lock,
-        on_delta: Callable[[str], None],
+        on_delta: Callable[[str], None] | None,
         interval: float = 2.5,
         min_audio_seconds: float = 1.0,
+        on_hypothesis: Callable[[str], None] | None = None,
     ) -> None:
         self._recorder = recorder
         self._engine_lock = engine_lock
+        # on_delta=None is preview-only mode: passes still run (feeding
+        # on_hypothesis for the overlay) but nothing is committed or typed,
+        # so the caller pastes the full final transcript on release.
         self._on_delta = on_delta
+        self._on_hypothesis = on_hypothesis
+        self.preview_only = on_delta is None
         self._interval = interval
         self._min_samples = int(min_audio_seconds * asr.TARGET_SR)
         self._stop_evt = threading.Event()
@@ -111,6 +117,13 @@ class StreamingTranscriber:
                     hypothesis = asr.transcribe_samples(samples)
             except Exception as e:  # noqa: BLE001
                 print(f"[stream] pass failed: {e}", flush=True)
+                continue
+            if self._on_hypothesis is not None:
+                try:
+                    self._on_hypothesis(hypothesis)
+                except Exception as e:  # noqa: BLE001
+                    print(f"[stream] on_hypothesis failed: {e}", flush=True)
+            if self.preview_only:
                 continue
             had_prior = bool(self.committed_words)
             delta = self._ingest(hypothesis)

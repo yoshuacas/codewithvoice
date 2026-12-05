@@ -5,7 +5,25 @@
 | Hotkey | Action |
 |---|---|
 | **Right Option** (hold) | Push-to-talk. Records for as long as it is held (no time limit). With live typing on, confirmed words are typed during the hold; the remainder is typed on release. With live typing off, the full transcript is pasted on release. |
+| **Esc** (while holding Right Option) | Cancels the recording. Nothing more is typed; the Flow Bar shows `Cancelled`. Words live typing already typed stay |
 | **⌃⌥S** | Speak the current selection through Kokoro. With no selection, re-speaks the last injected dictation. |
+
+Right Option is also an ordinary modifier key, so the app tells dictation
+apart from other uses:
+
+- **Shortcuts.** If you press another key within 1 second of pressing Right
+  Option (Option+arrow, Option+E for an accent), the recording is cancelled
+  silently and nothing is typed.
+- **Taps.** A press too short to contain speech (under 0.3 s of audio) is
+  discarded without being transcribed.
+- **Mic wake-up.** The MacBook microphone delivers about half a second of
+  silence and then a pop when it starts. That part is removed from every
+  recording, so start speaking a moment after you press the key; words spoken
+  in the first half second are not captured.
+
+Before version 0.5.1 a brief tap recorded only the wake-up silence and pop,
+and whisper turned that into "Thank you." or "Bye." typed into the focused
+app.
 
 ## Menu bar
 
@@ -27,9 +45,17 @@ Menu items:
 |---|---|
 | `Status: …` | `loading models…` → `ready (Ns load)` / `load failed — <reason>`; shows elapsed time + word count while an interview records. After any error it keeps `<error> — <reason>` until the next successful dictation/speak clears it |
 | `Start/Stop interview recording` | Toggles hands-free long-form recording to a saved transcript (no typing into apps); see the [guide](../guide/record-interviews.md) |
+| `Microphone` | Input device: `System default` (follows macOS) or a named device; persisted. The list updates when devices are plugged in or removed. If the chosen device is unplugged it shows as `(not connected)` and recording uses the system default until it returns |
+| `Speech model` | Whisper model used for dictation: Small (default), Large v3 Turbo compact, or Large v3 Turbo. The first switch to a model downloads it; dictation is paused while it loads. Persisted. See [Improve transcription accuracy](../guide/improve-accuracy.md) |
+| `Language` | Dictation language, or `Auto-detect`; default English; persisted |
+| `Edit vocabulary…` | Opens `~/.config/codewithvoice/vocabulary.txt` (one name or term per line) in your text editor. Changes apply to the next dictation |
 | `Voice` | One of 8 Kokoro voices; persisted |
 | `Live typing` | Toggles streaming commits; persisted |
+| `Flow Bar` | Shows or hides the floating overlay (see [Flow Bar](#flow-bar)); persisted |
+| `Sounds` | Plays a short system sound when recording starts and stops; off by default; persisted |
 | `Mute summaries` | Silences spoken Claude Code summaries (the spool path); ⌃⌥S speak-selection still works. Persisted |
+| `Save clips for benchmarking` | When on, saves each successful dictation's audio and typed text to `~/Documents/codewithvoice-clips/`. Off by default; persisted |
+| `Copy diagnostics` | Copies a plain-text report to the clipboard: version, permissions, dictation state, audio devices, key-state readings, memory, and the last 150 log lines. The log holds timings and errors only, never dictated text |
 | `Quit` | Stops hotkey listeners and exits |
 
 ## Configuration file
@@ -42,13 +68,57 @@ defaults at startup.
 | `voice` | string | `"af_heart"` | Kokoro voice for TTS |
 | `live_typing` | bool | `true` | Type confirmed words during dictation |
 | `mute_summaries` | bool | `false` | Suppress spoken Claude Code summaries (spool path) |
+| `input_device` | string or `null` | `null` | Microphone name; `null` follows the macOS default input |
+| `overlay` | bool | `true` | Show the Flow Bar overlay during dictation |
+| `overlay_hidden_from_capture` | bool | `true` | Exclude the Flow Bar from screen shares, recordings, and screenshots. Read at launch |
+| `sounds` | bool | `false` | Start/stop sound cues |
+| `asr_model` | string | `"mlx-community/whisper-small-mlx-q4"` | Hugging Face repo of the whisper model |
+| `language` | string | `"en"` | Whisper language code, or `"auto"` to detect per clip |
+| `save_clips` | bool | `false` | Save dictation audio + text for benchmarking |
+
+The vocabulary lives beside the config file, in
+`~/.config/codewithvoice/vocabulary.txt`: one term per line, `#` starts a
+comment. The terms are passed to whisper as its initial prompt.
+
+## Flow Bar
+
+A small pill at the bottom center of the screen that has keyboard focus. It
+appears while you dictate and hides itself afterwards.
+
+| Shows | When |
+|---|---|
+| Moving bars | Listening. The bars follow the microphone level, so flat bars while you speak mean the wrong mic or a muted one |
+| Bars plus text | The words whisper hears so far. Long text keeps the newest words and drops the start (`… newest words`) |
+| Three pulsing dots | Transcribing after you release the key |
+| `✓` | Text was typed or pasted |
+| `No speech detected` | The recording was empty or silent |
+| Red pill with `⚠ <title>` | An error, for 5 seconds. The reason stays in the `Status:` menu item |
+
+The pill never takes keyboard focus and clicks pass through it. It shows on
+every Space and over full-screen apps. By default it is excluded from screen
+capture, so it does not appear in screen shares, recordings, or screenshots;
+set `overlay_hidden_from_capture` to `false` and relaunch to change that.
+
+The preview text is a live guess and can change between passes. What gets
+typed is unchanged: with live typing on, confirmed words are still typed as
+you speak; with live typing off, the preview shows in the pill and the full
+transcript is pasted on release.
 
 ## Models
 
 | Role | Model | Size | Source |
 |---|---|---|---|
-| ASR | `mlx-community/whisper-small-mlx-q4` | ~500 MB | Hugging Face, downloaded on first run |
+| ASR (default) | `mlx-community/whisper-small-mlx-q4` | ~200 MB | Hugging Face, downloaded on first run |
+| ASR (optional) | `mlx-community/whisper-large-v3-turbo-q4`, `mlx-community/whisper-large-v3-turbo` | ~470 MB, ~1.6 GB | Downloaded when first picked under `Speech model` |
 | TTS | `hexgrad/Kokoro-82M` | ~330 MB | Hugging Face, downloaded on first run |
+
+Whisper sometimes invents a short phrase over silence or steady noise; the
+turbo models answer a second of silence with "Thank you." at full confidence.
+So when a transcript is three words or fewer, the app checks that the audio
+has bursts of sound standing out from its own background, as speech does. If
+not, the transcript is dropped and the Flow Bar shows `No speech detected`
+(log: `[asr] dropped a short phrase heard over steady noise or silence`).
+Longer transcripts are never dropped by this check.
 
 Constants: audio is delivered at 16 kHz mono (`recorder.py`), TTS output is
 24 kHz (`engine/tts.py`), and recording is uncapped by default
@@ -57,7 +127,31 @@ Constants: audio is delivered at 16 kHz mono (`recorder.py`), TTS output is
 Some USB/conferencing mics (e.g. Anker PowerConf) reject opening at 16 kHz
 with CoreAudio error `-10851` and capture silence. `Recorder` detects the
 failed open, falls back to the device's native rate (often 48 kHz), and
-resamples to 16 kHz on read — so every consumer still sees 16 kHz mono.
+resamples to 16 kHz on read — so every consumer still sees 16 kHz mono. The
+fallback is remembered per device until the next device re-scan, so later
+presses open at the native rate directly.
+
+PortAudio reads the list of audio devices once, at launch. If a device comes
+or goes later (iPhone Continuity mic, AirPods, a USB mic, Teams/Zoom virtual
+devices re-registering), the app's copy goes stale and every mic open fails
+(`Internal PortAudio error [PaErrorCode -9986]`), which used to leave a sticky
+`⚠` until relaunch. The app now keeps its copy current in three ways
+(`recorder.py:refresh_devices`):
+
+- **While idle:** every 3 s it compares CoreAudio's live device list with
+  PortAudio's copy and re-scans on a change (log line
+  `[devices] audio devices changed; re-scanned`). This also refreshes the
+  `Microphone` menu and clears a `⚠` left by an earlier mic-open failure.
+- **On every press:** the same comparison runs just before the mic opens.
+- **After a failed open:** if both the 16 kHz and the native-rate open fail,
+  it re-scans once and retries (log line `re-scanned audio devices, retrying`).
+
+A re-scan is skipped while spoken audio is playing, while a recording is in
+progress, or after a stream has been abandoned (see below). If the open still
+fails, the `⚠` stays up and a relaunch recovers.
+
+Every warning (`⚠`) is also written to the log as
+`[warn] <title>: <reason>`, so you can find out afterwards which failure fired.
 
 Closing the mic stream is bounded at 3 s (`recorder.py:STOP_TIMEOUT_SECONDS`):
 PortAudio's stop call can deadlock against the CoreAudio HAL IO thread, which
@@ -80,12 +174,33 @@ working throughout: the press handler only flips state and hands the mic open
 to a background thread, so a wedged open can no longer freeze the event tap.
 
 The mic is only open while Right Option is physically held. Besides the
-key-up event, a watchdog reads the key's hardware state
-(`CGEventSourceKeyState`) every 100 ms during a recording; if the key reads
-as up for ~0.3 s — a key-up the event tap missed — the recording ends through
-the normal release path (log: `[ptt] key-up event missed`). If the key state
-can't be read at press time, the log says `key state unreadable` and that
-recording relies on the key-up event alone.
+key-up event, a watchdog reads the key's state every 100 ms during a
+recording; if the key reads as up for ~0.3 s — a key-up the event tap missed —
+the recording ends through the normal release path (log:
+`[ptt] key-up event missed`). No single way of reading the key works on every
+setup, so once the mic has opened the app tries five (`hotkeys.py:KEY_SOURCES`:
+the hardware and session key state, the Right Option modifier bit in both, and
+the generic Option modifier). The watchdog watches every one that sees the key
+down (log: `[ptt] watchdog armed via …`) and stops the recording only when all
+of them read up. If none sees the key, the log says `key state unreadable`
+with all five readings, that recording relies on the key-up event alone, and
+it is stopped after 10 minutes as a backstop.
+
+The words live typing sends to your app are synthesized keystrokes, and they
+can make some of those readings say "up" while you still hold the key. The
+watchdog ignores readings taken while the app is typing and, after each burst
+of typing, stops trusting any reading that changed (log:
+`key source(s) … changed after live typing; no longer trusted`).
+
+A health check runs every 5 s for states that have outlived every bound in
+the code: a mic open still pending after 30 s, or a transcription still
+finishing after 3 minutes. Either one logs a `[health]` line and restarts the
+bundled app (a sticky `⚠` from a source checkout).
+
+If whisper hasn't run for 2 minutes, a press starts a one-second warm-up pass
+in the background (log: `[asr] pre-warmed in …`). Under memory pressure macOS
+pages the model out while it sits idle; this pages it back in while you are
+still speaking instead of after you release the key.
 
 ## Module map
 
@@ -98,7 +213,13 @@ All app code lives in `src/voicebar/`:
 | `engine/tts.py` | Kokoro synthesis |
 | `streaming.py` | `StreamingTranscriber` — LocalAgreement-2 live commits |
 | `interview.py` | `InterviewSession` — hands-free long-form recording to a saved `.txt`/`.wav` |
-| `recorder.py` | `sounddevice` mic capture, uncapped by default, live `snapshot()` / `drain_new()` |
+| `recorder.py` | `sounddevice` mic capture, uncapped by default, live `snapshot()` / `drain_new()`; device re-scan and mic selection |
+| `devices.py` | CoreAudio's live device list (ctypes), used to detect a stale PortAudio list |
+| `diagnostics.py` | the `Copy diagnostics` report |
+| `logutil.py` | timestamps on every log line |
+| `vocabulary.py` | the vocabulary file and the whisper prompt built from it |
+| `clips.py` | opt-in saving of dictation clips for benchmarking |
+| `overlay.py` | the Flow Bar: floating pill with mic waveform, live preview, and status |
 | `hotkeys.py` | `pynput` listeners: Right Option PTT, ⌃⌥S |
 | `inject.py` | `inject_text()` paste path, `type_text()` keystroke path |
 | `selection.py` | `grab_selection()` — synthesized ⌘C with clipboard restore |
@@ -143,12 +264,18 @@ check it first when diagnosing a `⚠` or a startup failure. The launcher
 rotates the file to `CodeWithVoice.log.old` when it exceeds 5 MB, and each
 launch appends a `launcher: <timestamp> pid <n> start` marker.
 
+Every line the app prints starts with a local timestamp
+(`2026-12-03 10:09:12 [asr] …`). Lines written by native audio code
+(`||PaMacCore (AUHAL)|| …`) have none. **Copy diagnostics** in the menu puts
+the last 150 lines on the clipboard together with the app's state.
+
 ## Commands
 
 ```bash
 make install   # uv sync (venv + all dependencies)
 make run       # run the app in the foreground
 make smoke     # in-process ASR + TTS engine test, no desktop session needed
+make test      # unit tests (pytest; no mic, model, or desktop session needed)
 make espeak    # brew install espeak-ng
 make docs      # serve this documentation site locally
 ```

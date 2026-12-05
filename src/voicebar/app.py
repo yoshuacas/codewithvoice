@@ -9,11 +9,17 @@ from pathlib import Path
 import rumps
 from PyObjCTools import AppHelper
 
-from . import bundle, login_item
+from . import bundle, clips, diagnostics, login_item, logutil, vocabulary
+from . import recorder as recorder_mod
 from .engine import asr, tts
-from .hotkeys import HotkeyManager, right_option_down
+from .hotkeys import (
+    HotkeyManager,
+    down_sources,
+    right_option_reads,
+)
 from .inject import inject_text, type_text
 from .interview import InterviewSession
+from .overlay import Overlay
 from .playback import play_async
 from .recorder import Recorder
 from .selection import grab_selection
@@ -47,6 +53,60 @@ ICON_EMPTY = "∅"
 PTT_WATCHDOG_INTERVAL = 0.1
 PTT_WATCHDOG_UP_POLLS = 3
 
+# Pre-warm whisper on a press when it hasn't run for this long: under memory
+# pressure its weights get paged out, and paging them back in while the user
+# is still speaking beats doing it after release (observed 2026-11-28: 3.9 s
+# to transcribe 0.5 s of audio after a long idle).
+PREWARM_IDLE_SECONDS = 120.0
+
+# How often to compare CoreAudio's device list with PortAudio's snapshot.
+DEVICE_POLL_SECONDS = 3.0
+
+# Health check: PTT states that outlive every bound in the code are stuck.
+# Opening the mic is bounded at ~15 s (open + re-scan + retry); finishing is
+# stop (3 s) + ASR + typing, generous here for a long clip under swap.
+HEALTH_INTERVAL = 5.0
+STUCK_STARTING_SECONDS = 30.0
+STUCK_FINISHING_SECONDS = 180.0
+# With no readable key state the watchdog can't arm, so a missed key-up would
+# record forever. Cap that case only; what was captured is still transcribed.
+UNWATCHED_RECORDING_MAX_SECONDS = 600.0
+
+MIC_DEFAULT_LABEL = "System default"
+
+# A recording with less audio than this (after the mic's startup gap is
+# stripped) was a tap of the key, not speech: it is discarded without running
+# whisper, which would otherwise invent a phrase for it.
+MIN_DICTATION_SECONDS = 0.3
+
+# System sounds (in /System/Library/Sounds) for the optional start/stop cue.
+SOUND_START = "Tink"
+SOUND_STOP = "Pop"
+
+
+def stuck_action(state: str, age: float, key_source: str | None) -> str | None:
+    """What the health check should do about a PTT state held for `age`
+    seconds: "restart-starting", "restart-finishing", "stop-recording", or
+    None when the state is healthy."""
+    if state == "starting" and age > STUCK_STARTING_SECONDS:
+        return "restart-starting"
+    if state == "finishing" and age > STUCK_FINISHING_SECONDS:
+        return "restart-finishing"
+    if (
+        state == "recording"
+        and key_source is None
+        and age > UNWATCHED_RECORDING_MAX_SECONDS
+    ):
+        return "stop-recording"
+    return None
+
+
+def _wav_seconds(wav: bytes) -> float:
+    """Duration of the 16-bit mono WAV that Recorder.stop() returns."""
+    if not wav:
+        return 0.0
+    return max(0, len(wav) - 44) / 2 / recorder_mod.SAMPLE_RATE
+
 
 def _models_cached() -> bool:
     """Best-effort check whether the speech models are already downloaded."""
@@ -78,22 +138,46 @@ class VoiceBarApp(rumps.App):
     def __init__(self) -> None:
         super().__init__("VoiceBar", title=ICON_BUSY, quit_button=None)
         self.config = load_config()
-        self.recorder = Recorder()
+        asr.MODEL_REPO = str(self.config.get("asr_model") or asr.DEFAULT_MODEL)
+        language = self.config.get("language", "en")
+        asr.LANGUAGE = None if language in (None, "auto") else str(language)
+        asr.prompt_provider = vocabulary.current_prompt
+        self.recorder = Recorder(device=self.config.get("input_device"))
+        self.overlay = Overlay(
+            hidden_from_capture=self.config.get("overlay_hidden_from_capture", True),
+            enabled=self.config.get("overlay", True),
+        )
         self._engine_lock = threading.Lock()
         self._streamer: StreamingTranscriber | None = None
         # PTT state machine: idle → starting → recording → finishing → idle.
         # The hotkey callbacks only flip these under _ptt_lock and spawn
         # threads; the lock is never held across blocking work.
         self._ptt_state = "idle"
+        self._ptt_state_since = time.monotonic()
         self._ptt_release_pending = False
+        self._ptt_cancel_pending = False
         self._ptt_lock = threading.Lock()
         # Each press gets a generation number so a watchdog from an earlier
-        # press can't stop a later one. _ptt_key_probe_ok records whether the
-        # HID key-state read agreed the key was down at press time; only then
-        # is the watchdog trusted to end a recording.
+        # press can't stop a later one. _ptt_key_source is the key-state
+        # source (hotkeys.KEY_SOURCES) that agreed the key was down once the
+        # mic opened; only that source is trusted to end the recording. None
+        # means no source could see the key, so the watchdog stays off.
         self._ptt_gen = 0
-        self._ptt_key_probe_ok = False
+        self._ptt_key_source: str | None = None
+        # Live typing in progress / number of typing bursts so far. Our own
+        # synthesized keystrokes can make a key-state source read "up" while
+        # the key is held, so the watchdog ignores polls during a burst and
+        # re-checks its sources after each one.
+        self._typing_active = False
+        self._typing_seq = 0
+        # Sources caught changing after our own typing; not armed again
+        # until relaunch.
+        self._unreliable_key_sources: set[str] = set()
         self._restarting = False
+        # True while the sticky ⚠ on screen is a mic-open failure, so a later
+        # successful device re-scan can clear it without waiting for a press.
+        self._mic_error = False
+        self._started_at = time.time()
         self._interview: InterviewSession | None = None
         self._engines_ready = False
         self._load_seconds = 0.0
@@ -101,11 +185,14 @@ class VoiceBarApp(rumps.App):
             on_ptt_down=self._on_ptt_down,
             on_ptt_up=self._on_ptt_up,
             on_speak=self._on_speak,
+            on_ptt_cancel=self._on_ptt_cancel,
         )
         self._spool = SpoolWatcher(on_text=self._on_spool_text)
         self._build_menu()
         self._hotkeys.start()
         threading.Thread(target=self._load_engines, daemon=True).start()
+        threading.Thread(target=self._device_watch_loop, daemon=True).start()
+        threading.Thread(target=self._health_loop, daemon=True).start()
 
     # ---------- engine load ----------
 
@@ -114,7 +201,7 @@ class VoiceBarApp(rumps.App):
         if not _models_cached():
             _notify(
                 "First run",
-                "Downloading speech models (~850 MB). "
+                "Downloading speech models (this can take a few minutes). "
                 "The menu bar shows ⏳ until ready.",
             )
             AppHelper.callAfter(
@@ -156,10 +243,36 @@ class VoiceBarApp(rumps.App):
             mi.state = 1 if v == self.config.get("voice", DEFAULT_VOICE) else 0
             self.voice_menu[v] = mi
 
+        self.mic_menu = rumps.MenuItem("Microphone")
+        self._rebuild_mic_menu()
+
+        self.model_menu = rumps.MenuItem("Speech model")
+        for label, repo in asr.MODELS.items():
+            mi = rumps.MenuItem(label, callback=self._on_model_pick)
+            mi.state = 1 if repo == asr.MODEL_REPO else 0
+            self.model_menu[label] = mi
+
+        self.language_menu = rumps.MenuItem("Language")
+        for label, code in asr.LANGUAGES.items():
+            mi = rumps.MenuItem(label, callback=self._on_language_pick)
+            mi.state = 1 if code == asr.LANGUAGE else 0
+            self.language_menu[label] = mi
+
+        self.save_clips_item = rumps.MenuItem(
+            "Save clips for benchmarking", callback=self._on_save_clips_toggle
+        )
+        self.save_clips_item.state = 1 if self.config.get("save_clips", False) else 0
+
         self.live_typing_item = rumps.MenuItem(
             "Live typing", callback=self._on_live_typing_toggle
         )
         self.live_typing_item.state = 1 if self.config.get("live_typing", True) else 0
+
+        self.overlay_item = rumps.MenuItem("Flow Bar", callback=self._on_overlay_toggle)
+        self.overlay_item.state = 1 if self.config.get("overlay", True) else 0
+
+        self.sounds_item = rumps.MenuItem("Sounds", callback=self._on_sounds_toggle)
+        self.sounds_item.state = 1 if self.config.get("sounds", False) else 0
 
         self.mute_summaries_item = rumps.MenuItem(
             "Mute summaries", callback=self._on_mute_summaries_toggle
@@ -185,18 +298,177 @@ class VoiceBarApp(rumps.App):
         self.menu = [
             self.status_item,
             self.interview_item,
+            self.mic_menu,
+            self.model_menu,
+            self.language_menu,
+            rumps.MenuItem("Edit vocabulary…", callback=self._on_edit_vocabulary),
             self.voice_menu,
             self.live_typing_item,
+            self.overlay_item,
+            self.sounds_item,
             self.mute_summaries_item,
             *extras,
             None,
+            self.save_clips_item,
+            rumps.MenuItem("Copy diagnostics", callback=self._on_copy_diagnostics),
             rumps.MenuItem("Quit", callback=self._on_quit),
         ]
+
+    def _rebuild_mic_menu(self) -> None:
+        """(Re)fill the Microphone submenu from PortAudio's current device
+        list. Main thread only."""
+        chosen = self.config.get("input_device")
+        if len(self.mic_menu):
+            self.mic_menu.clear()
+        default = rumps.MenuItem(MIC_DEFAULT_LABEL, callback=self._on_mic_pick)
+        default.state = 0 if chosen else 1
+        self.mic_menu.add(default)
+        names = list(dict.fromkeys(recorder_mod.list_input_devices()))
+        for name in names:
+            if name == MIC_DEFAULT_LABEL:
+                continue
+            item = rumps.MenuItem(name, callback=self._on_mic_pick)
+            item.state = 1 if name == chosen else 0
+            self.mic_menu.add(item)
+        if chosen and chosen not in names:
+            # Keep the choice visible while its device is unplugged; recording
+            # falls back to the system default until it returns.
+            missing = rumps.MenuItem(f"{chosen} (not connected)")
+            missing.state = 1
+            self.mic_menu.add(missing)
+
+    def _on_mic_pick(self, sender: rumps.MenuItem) -> None:
+        title = str(sender.title)
+        chosen = None if title == MIC_DEFAULT_LABEL else title
+        self.config["input_device"] = chosen
+        save_config(self.config)
+        self.recorder.device = chosen  # read at the next mic open
+        self._rebuild_mic_menu()
+        print(f"[devices] input device set to {chosen or 'system default'}", flush=True)
+
+    def _on_copy_diagnostics(self, _sender) -> None:
+        with self._ptt_lock:
+            ptt = f"{self._ptt_state} for {time.monotonic() - self._ptt_state_since:.0f}s"
+            key_source = self._ptt_key_source
+            unreliable = sorted(self._unreliable_key_sources)
+        state = {
+            "bundled": bundle.is_bundled(),
+            "uptime": f"{(time.time() - self._started_at) / 3600:.1f} h",
+            "engines ready": self._engines_ready,
+            "menu title": self.title,
+            "status line": self.status_item.title,
+            "ptt state": ptt,
+            "last key sources": key_source,
+            "key sources dropped after typing": unreliable,
+            "interview active": self._interview is not None,
+            "config": self.config,
+        }
+        try:
+            diagnostics.copy_to_clipboard(diagnostics.build_report(state))
+        except Exception as e:  # noqa: BLE001
+            self._warn("Diagnostics failed", str(e))
+            return
+        _notify("Diagnostics copied", "Paste the report wherever you need it.")
 
     def _on_live_typing_toggle(self, sender: rumps.MenuItem) -> None:
         sender.state = 0 if sender.state else 1
         self.config["live_typing"] = bool(sender.state)
         save_config(self.config)
+
+    def _on_model_pick(self, sender: rumps.MenuItem) -> None:
+        label = str(sender.title)
+        repo = asr.MODELS[label]
+        if repo == asr.MODEL_REPO:
+            return
+        with self._ptt_lock:
+            busy = self._ptt_state != "idle"
+        if not self._engines_ready or busy or self._interview is not None:
+            _notify("Busy", "Wait for the current task to finish, then switch models.")
+            return
+        # Presses during the switch get the "still loading" notice.
+        self._engines_ready = False
+        self.title = ICON_BUSY
+        self.status_item.title = f"Status: loading {label} (downloads on first use)…"
+        threading.Thread(target=self._switch_model, args=(label, repo), daemon=True).start()
+
+    def _switch_model(self, label: str, repo: str) -> None:
+        previous = asr.MODEL_REPO
+        t0 = time.time()
+        error = None
+        with self._engine_lock:
+            asr.MODEL_REPO = repo
+            try:
+                asr.warmup()
+            except Exception as e:  # noqa: BLE001
+                error = str(e)
+                asr.MODEL_REPO = previous
+                try:
+                    asr.warmup()  # reload the model we had
+                except Exception as e2:  # noqa: BLE001
+                    print(f"[load] could not restore {previous}: {e2}", flush=True)
+        if error is None:
+            print(f"[load] switched to {repo} in {time.time() - t0:.1f}s", flush=True)
+            self.config["asr_model"] = repo
+            save_config(self.config)
+        AppHelper.callAfter(self._on_model_switched, label, error)
+
+    def _on_model_switched(self, label: str, error: str | None) -> None:
+        self._engines_ready = True
+        for item_label, repo in asr.MODELS.items():
+            self.model_menu[item_label].state = 1 if repo == asr.MODEL_REPO else 0
+        self.title = ICON_IDLE
+        self._set_status_ready()
+        if error is not None:
+            self._warn("Model switch failed", f"{label}: {error}")
+        else:
+            _notify("Speech model ready", label)
+
+    def _on_language_pick(self, sender: rumps.MenuItem) -> None:
+        label = str(sender.title)
+        code = asr.LANGUAGES[label]
+        asr.LANGUAGE = code  # read at the next pass
+        self.config["language"] = code or "auto"
+        save_config(self.config)
+        for item_label in asr.LANGUAGES:
+            self.language_menu[item_label].state = 1 if item_label == label else 0
+
+    def _on_edit_vocabulary(self, _sender) -> None:
+        try:
+            path = vocabulary.ensure_file()
+            subprocess.Popen(["/usr/bin/open", "-t", str(path)])
+        except Exception as e:  # noqa: BLE001
+            self._warn("Vocabulary", f"Could not open the vocabulary file: {e}")
+
+    def _on_save_clips_toggle(self, sender: rumps.MenuItem) -> None:
+        sender.state = 0 if sender.state else 1
+        self.config["save_clips"] = bool(sender.state)
+        save_config(self.config)
+        if sender.state:
+            _notify("Saving clips", f"Audio and text of each dictation go to {clips.CLIPS_DIR}")
+
+    def _on_overlay_toggle(self, sender: rumps.MenuItem) -> None:
+        sender.state = 0 if sender.state else 1
+        self.config["overlay"] = bool(sender.state)
+        save_config(self.config)
+        self.overlay.set_enabled(bool(sender.state))
+
+    def _on_sounds_toggle(self, sender: rumps.MenuItem) -> None:
+        sender.state = 0 if sender.state else 1
+        self.config["sounds"] = bool(sender.state)
+        save_config(self.config)
+
+    def _play_cue(self, name: str) -> None:
+        if not self.config.get("sounds", False):
+            return
+
+        def _play() -> None:
+            from AppKit import NSSound
+
+            sound = NSSound.soundNamed_(name)
+            if sound is not None:
+                sound.play()
+
+        AppHelper.callAfter(_play)
 
     def _on_mute_summaries_toggle(self, sender: rumps.MenuItem) -> None:
         sender.state = 0 if sender.state else 1
@@ -223,16 +495,23 @@ class VoiceBarApp(rumps.App):
         if ptt_busy or self.recorder.is_recording:
             _notify("Busy", "Finish the current dictation before recording an interview.")
             return
-        session = InterviewSession(self._engine_lock, on_progress=self._on_interview_progress)
+        session = InterviewSession(
+            self._engine_lock,
+            on_progress=self._on_interview_progress,
+            device=self.config.get("input_device"),
+        )
         try:
             path = session.start()
         except Exception as e:  # noqa: BLE001
             self._warn(
                 "Microphone error",
-                f"{e}. Grant Microphone permission in System Settings.",
+                f"{e}. Check the input device (System Settings → Sound) "
+                "and Microphone permission.",
                 sticky=True,
             )
+            self._mic_error = True
             return
+        self._mic_error = False
         self._interview = session
         sender.title = "Stop interview recording"
         self._set_title(ICON_INTERVIEW)
@@ -313,6 +592,10 @@ class VoiceBarApp(rumps.App):
         succeeds; the Status reason persists either way so the cause is
         visible from the menu even if the notification was missed.
         """
+        # Log every warning: the ⚠ and notification are transient, and without
+        # a log line there's no way to tell afterwards which failure fired.
+        print(f"[warn] {title}: {message}", flush=True)
+        self.overlay.show_error(title)
         _notify(title, message)
         self._set_status(f"Status: {title} — {_ellipsize(message)}")
         if sticky:
@@ -326,6 +609,11 @@ class VoiceBarApp(rumps.App):
         )
 
     # ---------- PTT flow ----------
+
+    def _set_ptt_state(self, state: str) -> None:
+        """Caller holds _ptt_lock. Timestamps the change for the health check."""
+        self._ptt_state = state
+        self._ptt_state_since = time.monotonic()
 
     def _on_ptt_down(self) -> None:
         # Runs on pynput's event-tap thread: flip state and spawn a thread,
@@ -341,80 +629,158 @@ class VoiceBarApp(rumps.App):
         with self._ptt_lock:
             if self._ptt_state != "idle":
                 return
-            self._ptt_state = "starting"
+            self._set_ptt_state("starting")
             self._ptt_release_pending = False
+            self._ptt_cancel_pending = False
             self._ptt_gen += 1
-            self._ptt_key_probe_ok = right_option_down() is True
         threading.Thread(target=self._begin_ptt, daemon=True).start()
 
     def _begin_ptt(self) -> None:
+        self._play_cue(SOUND_START)  # before the mic opens, so it isn't recorded
         try:
             self.recorder.start()
         except Exception as e:  # noqa: BLE001
             with self._ptt_lock:
-                self._ptt_state = "idle"
+                self._set_ptt_state("idle")
             if self.recorder.wedged:
                 self._recover_wedged_mic()
                 return
+            self._mic_error = True
             self._warn(
                 "Microphone error",
-                f"{e}. Grant Microphone permission in System Settings.",
+                f"{e}. Check the input device (System Settings → Sound) "
+                "and Microphone permission.",
                 sticky=True,
             )
             return
+        self._mic_error = False
         self._set_status_ready()  # mic works again: clear any stale warn reason
+        idle = time.monotonic() - asr.last_run
+        if idle > PREWARM_IDLE_SECONDS:
+            threading.Thread(target=self._prewarm_asr, args=(idle,), daemon=True).start()
+        # Which key-state source can see Right Option held right now? Read
+        # here, not in the tap callback: the mic open gave the state time to
+        # settle, and a quick tap is handled by _ptt_release_pending below.
+        reads = right_option_reads()
+        sources = down_sources(reads, exclude=self._unreliable_key_sources)
         streamer = None
-        if self.config.get("live_typing", True):
+        live = self.config.get("live_typing", True)
+        if live or self.overlay.enabled:
+            # With live typing off the streamer still runs, preview-only, so
+            # the Flow Bar can show the words being heard.
             streamer = StreamingTranscriber(
-                self.recorder, self._engine_lock, on_delta=self._on_stream_delta
+                self.recorder,
+                self._engine_lock,
+                on_delta=self._on_stream_delta if live else None,
+                on_hypothesis=self.overlay.set_preview,
             )
+        with self._ptt_lock:
+            cancelled = self._ptt_cancel_pending
+            if cancelled:
+                # Cancelled while the mic was opening (Option used as a
+                # modifier, or Esc): discard on this thread.
+                self._ptt_cancel_pending = False
+                self._ptt_release_pending = False
+                self._set_ptt_state("finishing")
+        if cancelled:
+            self._discard_ptt(streamer=None, message=None)
+            return
         with self._ptt_lock:
             if self._ptt_release_pending:
                 # Key already released while the mic was opening (quick tap):
                 # skip straight to the finish path on this thread.
                 self._ptt_release_pending = False
-                self._ptt_state = "finishing"
+                self._set_ptt_state("finishing")
                 finish_now = True
             else:
-                self._ptt_state = "recording"
+                self._set_ptt_state("recording")
+                self._ptt_key_source = ",".join(sources) or None
                 self._streamer = streamer
                 if streamer is not None:
                     streamer.start()  # just spawns a thread; safe under the lock
                 finish_now = False
-                gen, watch = self._ptt_gen, self._ptt_key_probe_ok
+                gen = self._ptt_gen
         if not finish_now:
-            if watch:
+            if sources:
                 threading.Thread(
-                    target=self._ptt_watchdog, args=(gen,), daemon=True
+                    target=self._ptt_watchdog, args=(gen, sources), daemon=True
                 ).start()
             else:
                 print(
                     "[ptt] key state unreadable; recording relies on the "
-                    "key-up event alone",
+                    f"key-up event alone (reads: {reads})",
                     flush=True,
                 )
         if finish_now:
             self._set_title(ICON_BUSY)
+            self.overlay.show_busy()
             self._finish_ptt(None)
             return
         self._set_title(ICON_REC)
+        self.overlay.show_listening(lambda: self.recorder.level)
 
-    def _ptt_watchdog(self, gen: int) -> None:
+    def _prewarm_asr(self, idle: float) -> None:
+        t0 = time.time()
+        try:
+            with self._engine_lock:
+                asr.warmup()
+        except Exception as e:  # noqa: BLE001
+            print(f"[asr] pre-warm failed: {e}", flush=True)
+            return
+        print(
+            f"[asr] pre-warmed in {time.time() - t0:.2f}s after {idle:.0f}s idle",
+            flush=True,
+        )
+
+    def _ptt_watchdog(self, gen: int, sources: list[str]) -> None:
         """Never keep the mic open while Right Option isn't physically held.
 
         The event tap can miss a key-up (tap disabled by a slow callback,
         secure input, a focus switch mid-press). Without this, the recording
-        would run, mic open, until the next press. Polls the HID key state
-        and runs the normal release path once the key has read as up for
+        would run, mic open, until the next press. Polls the key state through
+        `sources` (the ones that saw the key down at press time) and runs the
+        normal release path once every one of them has read as up for
         PTT_WATCHDOG_UP_POLLS consecutive polls.
+
+        Our own live typing must never look like a release: polls during a
+        typing burst are ignored, and after each burst any source that no
+        longer reads "down" is dropped as unreliable (see hotkeys.KEY_SOURCES).
+        With no source left the watchdog stands down for this recording and
+        the health check's time cap takes over.
         """
+        print(f"[ptt] watchdog armed via {','.join(sources)}", flush=True)
         up_polls = 0
+        seen_seq = self._typing_seq
         while True:
             time.sleep(PTT_WATCHDOG_INTERVAL)
             with self._ptt_lock:
                 if self._ptt_gen != gen or self._ptt_state != "recording":
                     return  # released normally (or a newer press owns it)
-            if right_option_down() is False:
+            if self._typing_active:
+                up_polls = 0
+                continue
+            reads = right_option_reads()
+            if self._typing_seq != seen_seq:
+                seen_seq = self._typing_seq
+                up_polls = 0
+                kept = [s for s in sources if reads.get(s) is True]
+                dropped = [s for s in sources if s not in kept]
+                if dropped:
+                    self._unreliable_key_sources.update(dropped)
+                    print(
+                        f"[ptt] key source(s) {','.join(dropped)} changed after "
+                        f"live typing; no longer trusted (still watching: "
+                        f"{','.join(kept) or 'none'})",
+                        flush=True,
+                    )
+                    sources = kept
+                    with self._ptt_lock:
+                        if self._ptt_gen == gen:
+                            self._ptt_key_source = ",".join(sources) or None
+                    if not sources:
+                        return
+                continue
+            if all(reads.get(s) is False for s in sources):
                 up_polls += 1
             else:
                 up_polls = 0
@@ -428,21 +794,23 @@ class VoiceBarApp(rumps.App):
         """A stream close/open hung in CoreAudio and the stream was abandoned
         — still holding the mic open. It can't be closed from this process,
         so restart the app to release the microphone."""
+        self._restart_app(
+            "Microphone stuck open",
+            "The audio system wedged the mic stream.",
+            "[recorder] mic stream wedged open; restarting to release it",
+        )
+
+    def _restart_app(self, title: str, message: str, log_line: str) -> None:
+        """Relaunch the bundled app (sticky ⚠ from a source checkout): the
+        recovery of last resort for a state this process can't get out of."""
         if self._restarting:
             return
         self._restarting = True
-        print("[recorder] mic stream wedged open; restarting to release it", flush=True)
+        print(log_line, flush=True)
         if not bundle.is_bundled():
-            self._warn(
-                "Microphone stuck open",
-                "CoreAudio wedged the mic stream. Quit and relaunch to release it.",
-                sticky=True,
-            )
+            self._warn(title, f"{message} Quit and relaunch to recover.", sticky=True)
             return
-        _notify(
-            "Microphone stuck open",
-            "The audio system wedged the mic stream. Restarting CodeWithVoice to release it.",
-        )
+        _notify(title, f"{message} Restarting CodeWithVoice.")
         from Foundation import NSBundle
 
         app_path = str(NSBundle.mainBundle().bundlePath())
@@ -463,13 +831,129 @@ class VoiceBarApp(rumps.App):
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
-        # Hard exit: a thread is deadlocked inside CoreAudio, so a graceful
+        # Hard exit: a thread may be deadlocked inside CoreAudio, so a graceful
         # shutdown could hang; process exit is what releases the device.
         threading.Timer(1.0, os._exit, args=(0,)).start()
 
+    # ---------- background checks ----------
+
+    def _device_watch_loop(self) -> None:
+        """Keep PortAudio's device list current while idle.
+
+        PortAudio never notices devices coming or going (see
+        recorder.refresh_devices), so poll CoreAudio and re-scan when it
+        changes — then the first press after plugging in a mic already works
+        and the Microphone menu stays accurate. Recorder.start() repeats the
+        check, so a change that lands while we're busy is still caught.
+        """
+        while True:
+            time.sleep(DEVICE_POLL_SECONDS)
+            try:
+                if not recorder_mod.devices_changed():
+                    continue
+                with self._ptt_lock:
+                    busy = self._ptt_state != "idle"
+                if busy or self._interview is not None:
+                    continue
+                refreshed = recorder_mod.refresh_devices()
+            except Exception as e:  # noqa: BLE001
+                print(f"[devices] watch failed: {e}", flush=True)
+                continue
+            if refreshed is None:
+                print(
+                    "[devices] re-scan hung (audio system wedged?); "
+                    "device watching stopped",
+                    flush=True,
+                )
+                return
+            if not refreshed:
+                continue  # playback or an open in progress; retry next poll
+            print("[devices] audio devices changed; re-scanned", flush=True)
+            AppHelper.callAfter(self._rebuild_mic_menu)
+            if self._mic_error:
+                # The ⚠ on screen was a mic-open failure and the device list
+                # is fresh now: don't make the user press again to clear it.
+                self._mic_error = False
+                self._set_title(ICON_IDLE)
+                self._set_status_ready()
+
+    def _health_loop(self) -> None:
+        """Catch PTT states that have outlived every bound in the code."""
+        while True:
+            time.sleep(HEALTH_INTERVAL)
+            with self._ptt_lock:
+                state = self._ptt_state
+                age = time.monotonic() - self._ptt_state_since
+                source = self._ptt_key_source
+            action = stuck_action(state, age, source)
+            if action == "restart-starting":
+                self._restart_app(
+                    "Dictation stuck",
+                    "Opening the microphone never finished.",
+                    f"[health] stuck in 'starting' for {age:.0f}s; restarting",
+                )
+            elif action == "restart-finishing":
+                self._restart_app(
+                    "Dictation stuck",
+                    "Transcribing the last recording never finished.",
+                    f"[health] stuck in 'finishing' for {age:.0f}s; restarting",
+                )
+            elif action == "stop-recording":
+                print(
+                    f"[health] recording for {age:.0f}s with no readable key "
+                    "state; stopping it (missed key-up?)",
+                    flush=True,
+                )
+                self._hotkeys.reset_ptt()
+                self._on_ptt_up()
+
     def _on_stream_delta(self, text: str) -> None:
-        if not type_text(text):
+        self._typing_active = True
+        try:
+            ok = type_text(text)
+        finally:
+            self._typing_seq += 1
+            self._typing_active = False
+        if not ok:
             print("[stream] live typing blocked (secure field?)", flush=True)
+
+    def _on_ptt_cancel(self, reason: str) -> None:
+        # Runs on pynput's event-tap thread: flip state and spawn, nothing
+        # else (see _on_ptt_up). `reason` is "esc" or "shortcut"
+        # (hotkeys.cancel_reason).
+        with self._ptt_lock:
+            if self._ptt_state == "starting":
+                self._ptt_cancel_pending = True  # _begin_ptt discards
+                return
+            if self._ptt_state != "recording":
+                return
+            self._set_ptt_state("finishing")
+            streamer, self._streamer = self._streamer, None
+        message = "Cancelled" if reason == "esc" else None
+        threading.Thread(
+            target=self._discard_ptt, args=(streamer, message), daemon=True
+        ).start()
+
+    def _discard_ptt(self, streamer: StreamingTranscriber | None, message: str | None) -> None:
+        """End a recording without transcribing it (state is "finishing")."""
+        try:
+            if streamer:
+                streamer.stop()
+            try:
+                self.recorder.stop()
+            except Exception as e:  # noqa: BLE001
+                print(f"[ptt] discard: recorder stop failed: {e}", flush=True)
+            print("[ptt] recording discarded", flush=True)
+            self._set_title(ICON_IDLE)
+            if message:
+                self.overlay.show_message(message)
+            else:
+                self.overlay.hide()
+        finally:
+            with self._ptt_lock:
+                self._set_ptt_state("idle")
+            if self.recorder.wedged:
+                self._recover_wedged_mic()
 
     def _on_ptt_up(self) -> None:
         # Runs on pynput's event-tap thread: do nothing slow here. Stopping
@@ -483,12 +967,14 @@ class VoiceBarApp(rumps.App):
                 return
             if self._ptt_state != "recording":
                 return
-            self._ptt_state = "finishing"
+            self._set_ptt_state("finishing")
             streamer, self._streamer = self._streamer, None
         self._set_title(ICON_BUSY)
+        self.overlay.show_busy()
         threading.Thread(target=self._finish_ptt, args=(streamer,), daemon=True).start()
 
     def _finish_ptt(self, streamer: StreamingTranscriber | None) -> None:
+        self._play_cue(SOUND_STOP)
         try:
             try:
                 wav = self.recorder.stop()
@@ -499,16 +985,20 @@ class VoiceBarApp(rumps.App):
                 return
 
             clipped = self.recorder.clipped
-            if not wav:
+            if _wav_seconds(wav) < MIN_DICTATION_SECONDS:
+                # A tap, not a dictation: nothing to transcribe, and nothing
+                # worth announcing.
                 if streamer:
                     streamer.stop()
-                self._flash_title(ICON_EMPTY)
+                self._set_title(ICON_IDLE)
+                self.overlay.hide()
                 return
 
             self._asr_and_inject(wav, clipped, streamer)
         finally:
             with self._ptt_lock:
-                self._ptt_state = "idle"
+                self._set_ptt_state("idle")
+            self.overlay.settle()
             if self.recorder.wedged:
                 self._recover_wedged_mic()
 
@@ -527,9 +1017,10 @@ class VoiceBarApp(rumps.App):
         text = (text or "").strip()
         if not text:
             self._flash_title(ICON_EMPTY)
+            self.overlay.show_message("No speech detected")
             return
 
-        if streamer and streamer.committed_words:
+        if streamer and not streamer.preview_only and streamer.committed_words:
             tail = streamer.finalize(text)
             ok = type_text(tail)
             full_text = " ".join(streamer.committed_words)
@@ -539,10 +1030,17 @@ class VoiceBarApp(rumps.App):
             ok = inject_text(text)
             full_text = text
 
+        if ok and self.config.get("save_clips", False):
+            try:
+                clips.save(wav, full_text)
+            except Exception as e:  # noqa: BLE001
+                print(f"[clips] save failed: {e}", flush=True)
+
         if ok:
             Runtime.last_injected = full_text
             self._set_status_ready()
             self._flash_title(ICON_OK)
+            self.overlay.show_done()
             if clipped:
                 _notify("Clip cut at 30s", "Long dictation truncated.")
         else:
@@ -593,6 +1091,7 @@ class VoiceBarApp(rumps.App):
 
 
 def main() -> None:
+    logutil.install_timestamps()
     VoiceBarApp().run()
 
 

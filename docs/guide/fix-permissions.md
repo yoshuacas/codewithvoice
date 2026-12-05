@@ -70,7 +70,7 @@ Open **System Settings → Privacy & Security** and verify the right app
 | Pane | Symptom when missing |
 |---|---|
 | **Input Monitoring** | Hotkeys never fire; nothing happens at all |
-| **Microphone** | Title sticks at `⚠` and a "Microphone error" notification appears; the `Status:` menu item keeps the error text |
+| **Microphone** | Title sticks at `⚠` and a "Microphone error" notification appears; the `Status:` menu item keeps the error text. If the text says `PaErrorCode -9986`, the cause is usually an audio device that changed after launch, not a permission. The app re-scans devices automatically; if the `⚠` stays, pick a device under **Microphone** in the menu or relaunch the app |
 | **Accessibility** | Transcription works but no text appears (the synthesized ⌘V is blocked); "Paste blocked" notification |
 
 ## After changing a grant
@@ -112,6 +112,9 @@ codewithvoice pre-resolves it on the main thread before starting the listeners
   notification.
 - Check you're testing in a normal text field. Password and other secure fields
   reject synthesized keystrokes by design; the text is left on the clipboard.
+- Click **Copy diagnostics** in the menu and paste the report somewhere you
+  can read it: it lists the permission state, audio devices, and recent log
+  lines in one place.
 - Read the log: the installed .app writes to `~/Library/Logs/CodeWithVoice.log`;
   from a source checkout, run in a foreground terminal and watch its output.
   Permission errors from the listeners print as `[hotkeys] ...` lines.

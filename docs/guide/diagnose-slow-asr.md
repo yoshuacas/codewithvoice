@@ -28,6 +28,11 @@ If RSS (resident memory) is drastically smaller than the model's working set —
 tens of MB resident — the model is swapped out and every pass pays a paging
 penalty. Inference can degrade 10–50×.
 
+The app softens this: when whisper has been idle for 2 minutes, a press starts
+a warm-up pass that pages the model back in while you speak (log line
+`[asr] pre-warmed in 3.10s after 840s idle`). A pre-warm that takes seconds
+confirms the model was paged out; the fix is still to free memory.
+
 **Fix:** free RAM. Close the heavy apps (browsers with many tabs, IDEs, other
 ML processes) or reboot. Do **not** try to tune inference settings — the model
 isn't slow, it's paged out.

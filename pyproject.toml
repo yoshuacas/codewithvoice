@@ -1,6 +1,6 @@
 [project]
 name = "codewithvoice"
-version = "0.2.1"
+version = "0.5.1"
 description = "Local, accurate voice dictation for macOS — Whisper ASR + Kokoro TTS in a single menu-bar app"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -25,6 +25,7 @@ codewithvoice-speak = "voicebar.speak_cli:main"
 
 [dependency-groups]
 docs = ["mkdocs-material>=9.5"]
+dev = ["pytest>=8"]
 
 [build-system]
 requires = ["hatchling"]
@@ -32,3 +33,6 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/voicebar"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

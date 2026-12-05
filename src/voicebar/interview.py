@@ -44,10 +44,11 @@ class InterviewSession:
         self,
         engine_lock: threading.Lock,
         on_progress: Callable[[str], None] | None = None,
+        device: str | None = None,
     ) -> None:
         self._engine_lock = engine_lock
         self._on_progress = on_progress
-        self._recorder = Recorder()
+        self._recorder = Recorder(device=device)
         self._stop_evt = threading.Event()
         self._thread: threading.Thread | None = None
         self._buffer: list[np.ndarray] = []

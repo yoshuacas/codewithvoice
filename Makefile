@@ -1,10 +1,11 @@
-.PHONY: help install run smoke espeak docs login login-remove app dmg
+.PHONY: help install run smoke test espeak docs login login-remove app dmg
 
 help:
 	@echo "Targets:"
 	@echo "  install        uv sync (creates venv, installs everything)"
 	@echo "  run            Run the menu-bar app in the foreground"
 	@echo "  smoke          In-process ASR + TTS engine smoke test"
+	@echo "  test           Unit tests (no mic, model, or desktop session)"
 	@echo "  espeak         brew install espeak-ng (Kokoro fallback)"
 	@echo "  docs           Serve the documentation site locally"
 	@echo "  login          Register as a macOS Login Item (source checkouts)"
@@ -28,6 +29,9 @@ smoke:
 	print('ASR:', asr.transcribe_wav_bytes(Path('samples/Example.ogg').read_bytes())); \
 	samples, sr = tts.synthesize('engine smoke test passed'); \
 	print('TTS:', round(len(samples)/sr, 2), 'seconds at', sr, 'Hz')"
+
+test:
+	uv run --group dev pytest -q
 
 espeak:
 	brew install espeak-ng

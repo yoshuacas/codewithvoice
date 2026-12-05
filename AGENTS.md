@@ -19,8 +19,14 @@ src/voicebar/
 ├── engine/       — asr.py (whisper + hallucination filter), tts.py (Kokoro)
 ├── streaming.py  — StreamingTranscriber: LocalAgreement-2 live typing
 ├── interview.py  — InterviewSession: hands-free long-form recording → saved .txt/.wav
-├── recorder.py   — mic capture (16 kHz mono, uncapped by default, snapshot()/drain_new())
-├── hotkeys.py    — pynput: Right Option PTT, ⌃⌥S speak
+├── recorder.py   — mic capture (16 kHz mono, uncapped by default, snapshot()/drain_new()), device re-scan
+├── devices.py    — CoreAudio's live device list via ctypes (detects a stale PortAudio list)
+├── hotkeys.py    — pynput: Right Option PTT, ⌃⌥S speak; key-state sources for the watchdog
+├── diagnostics.py — "Copy diagnostics" report
+├── logutil.py    — timestamps on every log line
+├── vocabulary.py — ~/.config/codewithvoice/vocabulary.txt → whisper initial_prompt
+├── clips.py      — opt-in clip saving (~/Documents/codewithvoice-clips/) for benchmarking
+├── overlay.py    — Flow Bar: floating pill (waveform, live preview, status), PyObjC NSPanel
 ├── inject.py     — inject_text() paste path, type_text() keystroke path
 ├── selection.py  — synthesized ⌘C with clipboard snapshot/restore
 ├── spool.py      — speak-request spool (~/.local/state/codewithvoice/speak/)
@@ -28,6 +34,7 @@ src/voicebar/
 ├── speak_cli.py  — codewithvoice-speak entry point
 └── state.py      — config (~/.config/codewithvoice/config.json)
 hooks/speak-summary.py — Claude Code Stop hook (stdlib-only; summarizes via `claude -p`)
+scripts/bench_asr.py — model benchmark: WER, latency, peak RSS (`--synthetic` or `--clips DIR`)
 docs/             — MkDocs Material site, deployed by .github/workflows/docs.yml
 ```
 
@@ -37,13 +44,17 @@ docs/             — MkDocs Material site, deployed by .github/workflows/docs.y
 make install   # uv sync
 make run       # run the app (menu bar shows ⏳ then ●)
 make smoke     # in-process ASR + TTS engine test (no desktop session needed)
+make test      # pytest unit tests (fake PortAudio; no mic, model, or desktop session)
 make docs      # serve the docs site locally
 make app       # build dist/CodeWithVoice.app (self-contained, ad-hoc signed)
 make dmg       # package the app into dist/CodeWithVoice-<version>.dmg
 ```
 
-There is no test suite or linter configured (`uvx ruff check src/` passes; keep
-it that way). Verify changes with `make smoke`; for `streaming.py` changes,
+Unit tests live in `tests/` (`make test`): pure logic and `Recorder` driven
+through a fake PortAudio. Add a case there for every bug that can be
+reproduced without hardware. No linter is configured in the repo; `uvx ruff
+check src/` reports 17 pre-existing findings — don't add to them. Verify
+engine changes with `make smoke`; for `streaming.py` changes,
 drive `StreamingTranscriber` with a fake recorder whose `snapshot()` returns a
 growing slice of decoded sample audio.
 
@@ -51,8 +62,13 @@ growing slice of decoded sample audio.
 
 - **NEVER** retract typed text in the live-typing path — committed words are final by design; fix commit *quality* (holdback, agreement, run guard), not output.
 - **NEVER** trust LocalAgreement alone to reject whisper hallucinations — silence loops ("cooling cooling…") are self-consistent across passes. Keep all three guards: segment filter in `engine/asr.py`, `MAX_WORD_RUN` in `streaming.py`, RMS silence skip in the worker loop.
+- ASR settings are module state in `engine/asr.py` (`MODEL_REPO`, `LANGUAGE`, `prompt_provider`), set from config at startup and from the menu. Change `MODEL_REPO` only under `_engine_lock` followed by `warmup()` (`app.py:_switch_model`). Benchmark 2026-12-04 (`scripts/bench_asr.py --synthetic`, 24 Kokoro-spoken clips): vocabulary hints matter more than model size — small-q4 11.9% → 3.0% WER with hints; turbo 7.1% → 2.6% at 3.3× the latency (0.54 s vs 0.16 s per ~4 s clip) and 2–4× the memory. Small stays the default until clips of David's real voice say otherwise. Audio gain does not change whisper accuracy (same WER at 0.003× amplitude), so don't add gain normalization for "soft speech".
+- "Thank you." appearing out of nowhere (David saw it for months) was accidental Right Option presses: 387 of 3,268 logged passes were under 0.7 s. The MacBook mic starts every stream with ~0.3–0.6 s of digital zeros then a loud ~80 ms pop; a tap recorded only that and whisper transcribed it as "Thank you."/"Bye." (reproduced 2026-12-04). Three guards, keep all: `recorder.StartupFilter` strips the gap and pop from every stream (so ~0.5–0.7 s after the press is never captured — don't "fix" short clips by lowering thresholds); `app.MIN_DICTATION_SECONDS` discards taps without running whisper; `hotkeys.cancel_reason` cancels when a non-modifier key follows Right Option within 1 s (Option used as a modifier) or on Esc. Cancel uses pynput's `injected` flag to ignore our own live typing — never cancel on injected events. `_on_ptt_cancel` runs on the tap thread and follows the same flip-state-and-spawn rule as `_on_ptt_up`.
+- **NEVER** trust whisper's scores to reject silence on the turbo models: their `no_speech_prob` is always 0.000 and "Thank you." over silence scores like the spoken phrase. `asr.has_speech_dynamics` (bursts above the clip's own noise floor) gates outputs of ≤ `SHORT_OUTPUT_WORDS` words only — never widen it to long outputs, where a false drop would discard a real dictation in a noisy room. It was validated on short words with ≥0.15 s of room-noise margin; a clip trimmed tight to a single syllable can fail it, which PTT clips never are.
 - **ALWAYS** hold `app.py`'s `_engine_lock` around any whisper/Kokoro call; the engines are not concurrency-safe under MPS/MLX.
 - **ALWAYS** mutate the menu-bar UI on the main thread via `AppHelper.callAfter` (see `_set_title`).
+- The Flow Bar (`overlay.py`) is display-only: call its public methods from any thread (they marshal to the main thread) and never read state back from it. It must stay nonactivating and click-through (`ignoresMouseEvents`) — a panel that takes focus would steal the text field being dictated into. Failures inside it are swallowed (`_guarded`) so the overlay can't break a dictation. Every PTT path must end in `show_done`/`show_message`/`show_error` or the `settle()` in `_finish_ptt`'s `finally`. Check visual changes without a desktop session by rendering `_PillView.drawRect_` into an `NSBitmapImageRep`; pure layout logic (`fit_tail`, `bar_height`) is unit-tested.
+- The overlay preview is where un-committed text may change freely; typed text still may not. With live typing off, `StreamingTranscriber` runs preview-only (`on_delta=None`, `preview_only`) and the release path must paste the full transcript (`_asr_and_inject` checks `preview_only`).
 - Error surfacing goes through `app.py:_warn` (notification + ⚠ + reason in the `Status:` menu item). Mic-open failures use `sticky=True` (⚠ stays up); the reason persists until `_set_status_ready()` runs on the next successful flow. Don't set `ICON_WARN` directly without also setting a status reason.
 - **ALWAYS** update the matching page under `docs/` (reference for behavior, guides for workflows) in the same change as a user-visible code change.
 - Recording is **uncapped by default** (`recorder.py:MAX_SECONDS = None`): it records until PTT release. Each live streaming pass re-transcribes from sample 0, so on long clips live typing updates less often (the final full-clip pass stays accurate). If you re-introduce a cap or want snappy live typing on long clips, window the streaming buffer rather than just trimming capture.
@@ -60,9 +76,12 @@ growing slice of decoded sample audio.
 - **DO NOT** add a daemon/socket for external speak requests — the file spool (`spool.py`) is the supported IPC; keep `hooks/speak-summary.py` stdlib-only (it must run outside this venv) and keep spool writes atomic (tmp file, then rename).
 - **DO NOT** add models that won't fit comfortably in RAM next to normal apps; a 10 GB Gemma-as-ASR experiment thrashed 32 GB into 44 GB of swap. Memory-pressure check: if the process RSS ≪ VSZ, the model is paged out — free RAM, don't tune inference.
 - `Recorder.samplerate` is the **output** rate (16 kHz). Some mics (Anker PowerConf and other USB/conferencing devices) reject opening at 16 kHz with CoreAudio `-10851` and silently capture nothing; `start()` falls back to the device's native rate and `_to_output()` resamples on read. Keep all read paths (`stop`/`snapshot`/`drain_new`) routed through `_to_output` — don't reintroduce a raw `samplerate` open as the only attempt.
+- PortAudio snapshots the device list at `Pa_Initialize` and never refreshes it. After a device hot-plug or ID change (iPhone Continuity mic, AirPods, USB mics, Teams/Zoom virtual devices), every open fails with `-10851`/`PaErrorCode -9986` at *both* rates until PortAudio is re-initialized (observed 2026-12-03: sticky ⚠ after 4 days of uptime, 32 failed presses; a fresh process opened the same mic fine). `recorder.refresh_devices()` re-initializes PortAudio, and runs from three places: `app.py:_device_watch_loop` (polls `devices.signature()` every 3 s while idle), `Recorder.start()` before opening when the signature changed, and `Recorder.start()` once more after both rates fail. `Pa_Terminate` closes **every** stream in the process, so the function refuses to run while a Recorder stream is open (`_active_streams`), while another thread is opening one (`_pa_lock`), while `playback._lock` is held, or once any stream has been abandoned (`_any_wedged`); it is bounded like the open. Keep every new PortAudio open/re-init path under `_pa_lock`. PortAudio device indexes change across re-scans: store device *names* (config `input_device`) and resolve at open (`Recorder._resolve_device`).
+- Every log line is timestamped by `logutil.StampedStream` (installed in `app.py:main`); don't add timestamps to individual prints. `_warn` logs every warning as `[warn] title: message`. The log must never contain dictated text — "Copy diagnostics" (`diagnostics.py`) puts its tail on the clipboard.
 - **NEVER** do blocking work in a pynput hotkey callback — it runs on the CGEventTap thread; a callback that doesn't return freezes *every* hotkey (macOS may also disable the tap). `_on_ptt_down`/`_on_ptt_up` must only flip the PTT state machine (`_ptt_state` under `_ptt_lock`: idle → starting → recording → finishing) and spawn threads; the mic open lives in `app.py:_begin_ptt`, the heavy release path in `app.py:_finish_ptt`. The `_ptt_release_pending` flag covers a release that arrives while the mic is still opening — `_begin_ptt` then runs the finish path itself. (Observed 2026-09-02: `recorder.start()` in the down callback blocked on the HAL mutex an abandoned close still held; the tap froze and every hotkey died until relaunch.)
 - **NEVER** let `Recorder` block indefinitely on closing **or opening** the stream: PortAudio's `Pa_StopStream` can deadlock against the CoreAudio HAL IO thread (observed 2026-08-25: `AudioOutputUnitStop` held the AudioUnit mutex waiting on the HAL IO mutex, whose owner was inside PortAudio's `startStopCallback` waiting on the AudioUnit mutex — app froze at 🔴 forever). `stop_internal()` closes the stream on a helper thread with a bounded join (`STOP_TIMEOUT_SECONDS`) and abandons it on timeout; the per-stream `accept` flag keeps an abandoned stream's late callbacks from polluting the next recording. Captured frames must never depend on the stream closing. The open side is bounded the same way (`OPEN_TIMEOUT_SECONDS`, raises `StreamOpenTimeout`, no native-rate retry): an abandoned close keeps holding the HAL mutex, so the *next* `Pa_OpenStream` deadlocks on it — only an app restart recovers. Either hang sets `Recorder.wedged`; an abandoned stream also keeps the mic physically open (privacy: the user sees the mic indicator with no key held), so `app.py:_recover_wedged_mic` relaunches the bundled app via `open` after the process exits (sticky ⚠ from source). Don't remove that restart without another way to release the device.
-- **NEVER** let the mic stay open without Right Option physically held. pynput can miss a key-up; `app.py:_ptt_watchdog` polls `hotkeys.right_option_down()` (`CGEventSourceKeyState`, keycode 61) during recording and runs the normal `_on_ptt_up` path after ~0.3 s of "up". It's armed only if the probe read "down" at press time (self-calibrating if the HID state is unreadable). Quartz is imported in `HotkeyManager.start` so the probe in the tap callback stays cheap.
+- **NEVER** let the mic stay open without Right Option physically held. pynput can miss a key-up; `app.py:_ptt_watchdog` polls the key state during recording and runs the normal `_on_ptt_up` path after ~0.3 s of "up". The HID key state alone proved unreliable (it read "up" on every press on David's Mac through 2026-12-03, so the watchdog never armed), so `_begin_ptt` reads all of `hotkeys.KEY_SOURCES` once the mic is open, arms every source that reads "down" (`down_sources`), and stops only when **all** armed sources read "up". **The app's own live typing must never look like a release**: synthesized keystrokes carry no Option modifier and overwrite modifier-flag state (observed 2026-12-04 on 0.3.0/0.4.0: every dictation was cut off within a second of the first typed words, log `key-up event missed`). So the watchdog skips polls while `_typing_active`, and after each typing burst (`_typing_seq`) drops any source that no longer reads "down" into `_unreliable_key_sources` (not armed again until relaunch; logged once). Any new code that synthesizes input during a recording must go through `_on_stream_delta` or set the same flags. With no usable source the log prints all readings and `_health_loop` caps the recording at 10 min. Don't probe in the tap callback — the state may not have settled and the callback must stay trivial.
+- `app.py:_health_loop` restarts the bundled app when a PTT state outlives every bound (`starting` > 30 s, `finishing` > 3 min; decision logic in `stuck_action`). It deliberately does not reset the state machine in place: the stuck thread could still finish later and race a new press on the shared `Recorder`.
 - Debugging a hung bundled app: `sample <pid> 3 -file out.txt` gives native stacks without root (py-spy needs sudo). Look for paired `__psynch_mutexwait` holders across threads.
 - pyobjc packages in `pyproject.toml` are lowercase (`pyobjc-framework-cocoa`); `AppKit` ships inside `pyobjc-framework-cocoa`.
 
@@ -78,9 +97,10 @@ growing slice of decoded sample audio.
 2. Test without a mic/model: stub `asr.transcribe_samples`, feed a fake recorder exposing `drain_new()`, and assert the `.txt`/`.wav` pair (final partial chunk must flush on `stop()`).
 3. Wiring is in `app.py` `_on_interview_toggle` / `_stop_interview`; menu/status mutations go through `AppHelper.callAfter`.
 
-### Swapping the ASR model
-1. Change `MODEL_REPO` in `engine/asr.py` (e.g. `mlx-community/whisper-medium-mlx-q4` for better accuracy at ~1 GB).
-2. Run `make smoke`; check the `[asr] … rtf=…` log line stays well above 1× realtime.
+### Adding or changing an ASR model
+1. Add it to `MODELS` in `engine/asr.py` (menu label → repo); `DEFAULT_MODEL` is the default.
+2. Run `uv run python scripts/bench_asr.py --synthetic --models <repo>` for WER, latency, and peak RSS, and check silence handling (short noise clips through `asr.transcribe_samples` must return `""`).
+3. Run `make smoke`; check the `[asr] … rtf=…` log line stays well above 1× realtime.
 
 ### Manual end-to-end verification (needs desktop session + permissions)
 1. `make run`, wait for `●`.
