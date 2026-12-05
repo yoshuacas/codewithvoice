@@ -6,9 +6,10 @@ window open.
 ## Installed app (recommended)
 
 If you installed **CodeWithVoice.app** (from the DMG), click the menu-bar
-icon → **Start at Login**. That's it — the app registers itself under
+icon → **Settings…** → **General** and turn on **Start at login**. That's it —
+the app registers itself under
 **System Settings → General → Login Items & Extensions** via Apple's
-`SMAppService` API, and the same menu item unchecks to remove it.
+`SMAppService` API, and turning the switch off removes it.
 
 > A Login Item is used deliberately instead of a `launchd` LaunchAgent: a
 > background daemon was removed from this project on purpose and must not come
@@ -16,7 +17,7 @@ icon → **Start at Login**. That's it — the app registers itself under
 
 ## Running from a source checkout
 
-The **Start at Login** menu item only appears in the bundled app (macOS needs
+The **Start at login** switch only appears in the bundled app (macOS needs
 an `.app` to register). From a clone, use the Login Item script instead:
 
 ```bash

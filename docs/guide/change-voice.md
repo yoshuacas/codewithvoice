@@ -2,7 +2,7 @@
 
 **Goal:** pick a different Kokoro voice for the ⌃⌥S speak-selection feature.
 
-Menu bar `●` → **Voice** → choose one:
+Menu bar `●` → **Settings…** → **General** → **Voice**, then choose one:
 
 | Voice | Description |
 |---|---|

@@ -48,19 +48,41 @@ Menu items:
 | `Status: …` | `loading models…` → `ready (Ns load)` / `load failed — <reason>`; shows elapsed time + word count while an interview records. After any error it keeps `<error> — <reason>` until the next successful dictation/speak clears it |
 | `Start/Stop interview recording` | Toggles hands-free long-form recording to a saved transcript (no typing into apps); see the [guide](../guide/record-interviews.md) |
 | `Microphone` | Input device: `System default` (follows macOS) or a named device; persisted. The list updates when devices are plugged in or removed. If the chosen device is unplugged it shows as `(not connected)` and recording uses the system default until it returns |
-| `Speech model` | Whisper model used for dictation: Small (default), Large v3 Turbo compact, or Large v3 Turbo. The first switch to a model downloads it; dictation is paused while it loads. Persisted. See [Improve transcription accuracy](../guide/improve-accuracy.md) |
-| `Language` | Dictation language, or `Auto-detect`; default English; persisted |
-| `Edit vocabulary…` | Opens `~/.config/codewithvoice/vocabulary.txt` (one name or term per line) in your text editor. Changes apply to the next dictation |
-| `Voice` | One of 8 Kokoro voices; persisted |
 | `Live typing` | Toggles streaming commits; persisted |
-| `Text cleanup` | Rules applied to the transcript before it is pasted, when Live typing is off: `Remove filler words`, `Spoken punctuation`, `Numbered lists` (each persisted), plus `Edit dictionary…` and `Edit snippets…`. See [Clean up dictated text](../guide/clean-up-dictation.md) |
-| `AI` | `AI edit`: Claude polishes the transcript before it is pasted (Live typing off). `Command Mode`: edit selected text by voice. Both send text to Claude on Amazon Bedrock through your AWS account; both off by default; persisted. See [AI edit and Command Mode](../guide/ai-edit.md) |
-| `Flow Bar` | Shows or hides the floating overlay (see [Flow Bar](#flow-bar)); persisted |
-| `Sounds` | Plays a short system sound when recording starts and stops; off by default; persisted |
 | `Mute summaries` | Silences spoken Claude Code summaries (the spool path); ⌃⌥S speak-selection still works. Persisted |
-| `Save clips for benchmarking` | When on, saves each successful dictation's audio and typed text to `~/Documents/codewithvoice-clips/`. Off by default; persisted |
+| `Settings…` | Opens the [settings window](#settings-window) |
+| `History…` | Opens the settings window on the History tab |
 | `Copy diagnostics` | Copies a plain-text report to the clipboard: version, permissions, dictation state, audio devices, key-state readings, memory, and the last 150 log lines. The log holds timings and errors only, never dictated text |
 | `Quit` | Stops hotkey listeners and exits |
+
+## Settings window
+
+**Settings…** in the menu opens a window with every setting. A change applies
+immediately and is saved to the [configuration file](#configuration-file).
+
+| Tab | What it holds |
+|---|---|
+| General | Start at login (installed app only), Flow Bar, hide the Flow Bar from screen sharing, sounds, speaking voice, mute spoken summaries |
+| Dictation | Microphone, language, speech model, Live typing |
+| Text cleanup | Remove filler words, spoken punctuation, numbered lists. See [Clean up dictated text](../guide/clean-up-dictation.md) |
+| Words | Editors for the vocabulary, the dictionary, and snippets |
+| AI | AI edit, Command Mode, AWS profile / region / model, a connection test, and the style used for each app. See [AI edit and Command Mode](../guide/ai-edit.md) |
+| History | Past dictations with search, copy, and delete; totals; whether to keep history and for how long |
+| Permissions | Whether Microphone, Input Monitoring, and Accessibility are allowed, with a button that opens each pane in System Settings |
+| About | Version, status line, log file location, and the switch for saving benchmark clips |
+
+The window opens by itself on the Permissions tab when the app starts and one
+of the three permissions is missing.
+
+### History
+
+When **Keep history** is on (the default), each dictation is recorded in
+`~/.local/state/codewithvoice/history.db` on this Mac: the text that was
+typed, the raw transcript behind it, the app it went to, and the recording
+length. Entries older than the retention period (30 days by default) are
+deleted as new ones arrive. Turn **Keep history** off to stop recording;
+**Delete all** removes what is stored. History never leaves the Mac and is not
+included in **Copy diagnostics**.
 
 ## Configuration file
 
@@ -79,6 +101,8 @@ defaults at startup.
 | `asr_model` | string | `"mlx-community/whisper-small-mlx-q4"` | Hugging Face repo of the whisper model |
 | `language` | string | `"en"` | Whisper language code, or `"auto"` to detect per clip |
 | `save_clips` | bool | `false` | Save dictation audio + text for benchmarking |
+| `history` | bool | `true` | Keep a local history of dictated text |
+| `history_days` | int | `30` | Delete history entries older than this many days |
 | `remove_fillers` | bool | `true` | Drop "um", "uh", "er" and a parenthetical "you know" |
 | `spoken_punctuation` | bool | `true` | Turn "new line", "comma", "question mark", … into the symbol |
 | `format_lists` | bool | `true` | Turn "One, … Two, …" into a numbered list |
@@ -240,6 +264,10 @@ All app code lives in `src/voicebar/`:
 | `vocabulary.py` | the vocabulary file and the whisper prompt built from it |
 | `pipeline.py` | runs the cleanup stages in order; a failing stage is skipped |
 | `ai_edit.py` | AI edit and Command Mode: prompts, per-app styles, output checks |
+| `settings_window.py` | the settings window (WKWebView showing `ui/settings.html`) and its script-message bridge |
+| `settings_api.py` | the requests the settings page can make |
+| `history.py` | local dictation history (SQLite) |
+| `permissions.py` | status of the three macOS permissions and links to their panes |
 | `llm.py` | Claude Haiku on Amazon Bedrock (Anthropic SDK); every failure is an `LLMError` |
 | `context.py` | bundle id of the frontmost app |
 | `cleanup.py` | the cleanup rules: fillers, spoken punctuation, numbered lists |

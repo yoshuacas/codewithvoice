@@ -7,7 +7,7 @@ breaks by voice, your own corrections and shortcuts.
 
 Cleanup rewrites the whole sentence, and words that Live typing has already
 typed cannot be taken back. So cleanup runs only when **Live typing** is off
-in the menu. You still see your words as you speak, in the Flow Bar; the
+(in the menu, or under **Settings… → Dictation**). You still see your words as you speak, in the Flow Bar; the
 cleaned text is pasted when you release the key.
 
 With Live typing on, text is typed exactly as heard and none of the steps
@@ -15,7 +15,7 @@ below apply.
 
 ## 2. Choose the rules
 
-**Text cleanup** in the menu has three rules, all on by default:
+**Settings… → Text cleanup** has three rules, all on by default:
 
 | Rule | You say | You get |
 |---|---|---|
@@ -34,7 +34,7 @@ please report the sentence.
 
 ## 3. Fix words the model keeps getting wrong
 
-1. **Text cleanup → Edit dictionary…** opens a text file.
+1. Open **Settings… → Words**. The second box is the dictionary.
 2. Add one rule per line, what it hears on the left and what you want on the
    right:
 
@@ -43,7 +43,7 @@ please report the sentence.
     cube control -> kubectl
     ```
 
-3. Save. The next dictation uses it.
+3. Click **Save**. The next dictation uses it.
 
 The corrected spellings are also given to the speech model as hints, the same
 way the [vocabulary](improve-accuracy.md) is, so over time it should hear them
@@ -53,7 +53,7 @@ right in the first place.
 
 A snippet types a longer text when you say a short phrase.
 
-1. **Text cleanup → Edit snippets…** opens a text file.
+1. Open **Settings… → Words**. The third box is for snippets.
 2. Add one rule per line; write `\n` where you want a line break:
 
     ```text
@@ -61,7 +61,7 @@ A snippet types a longer text when you say a short phrase.
     email sign off -> Best regards,\nYour Name
     ```
 
-3. Save, then dictate the phrase. Saying only "my calendar link" types just
+3. Click **Save**, then dictate the phrase. Saying only "my calendar link" types just
    the link. Saying it inside a sentence replaces the phrase in place.
 
 Pick trigger phrases you would not say by accident.

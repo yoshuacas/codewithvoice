@@ -10,7 +10,7 @@ Whisper spells unfamiliar names by sound: "Supabase" becomes "super base",
 "kubectl" becomes "Q-Beck to". Give it the terms you use and it spells them
 correctly.
 
-1. Click the menu bar icon, then **Edit vocabulary…**. A text file opens.
+1. Click the menu bar icon, then **Settings…** → **Words**. The first box is the vocabulary.
 2. Add one name or term per line:
 
     ```text
@@ -20,7 +20,7 @@ correctly.
     Wispr Flow
     ```
 
-3. Save. The next dictation uses the new list; no restart needed.
+3. Click **Save**. The next dictation uses the new list; no restart needed.
 
 Keep the list to terms you actually say. Only about the first 600 characters
 are used, so put the most important terms first.
@@ -32,14 +32,14 @@ exactly, so expect a smaller gain in daily use.
 
 ## 2. Set the language
 
-**Language** in the menu defaults to English. Pick another language if you
+**Settings… → Dictation → Language** defaults to English. Pick another language if you
 dictate in it, or **Auto-detect** if you switch between languages. Auto-detect
 can guess wrong on clips of a second or two; a fixed language is more
 reliable.
 
 ## 3. Try a larger model
 
-**Speech model** in the menu offers three models. The first switch to a model
+**Settings… → Dictation → Speech model** offers three models. The first switch to a model
 downloads it.
 
 | Model | Download | Memory | Time per pass | Errors without / with vocabulary |
@@ -62,7 +62,7 @@ slower than a smaller one that stays in memory (see
 
 The numbers above are from synthetic speech. To compare models on yours:
 
-1. Turn on **Save clips for benchmarking** in the menu. From then on, each
+1. Turn on **Save clips for benchmarking** under **Settings… → About**. From then on, each
    successful dictation saves its audio and the typed text to
    `~/Documents/codewithvoice-clips/` as a `.wav`/`.txt` pair. Nothing is
    saved while it is off, and nothing is uploaded.

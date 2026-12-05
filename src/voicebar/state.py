@@ -36,6 +36,9 @@ DEFAULT_CONFIG = {
     "ai_aws_region": "us-east-1",
     "ai_model": "us.anthropic.claude-haiku-5-5",
     "styles": {},
+    # Local history of dictated text (history.py) and how long to keep it.
+    "history": True,
+    "history_days": 30,
     # Save each dictation's audio + text for benchmarking (clips.py).
     "save_clips": False,
 }

@@ -191,6 +191,15 @@ LLM backend is a pluggable interface; the choice is decision D1 below.
 
 ## Phase 6: history, settings, onboarding (about 2 weeks)
 
+**Status 2026-12-05: built and installed as 0.8.0** (done before Phase 5 at
+David's choice). Decision D3: WKWebView with a script-message bridge. Done:
+settings window with eight tabs replacing most of the menu, local history
+with search/copy/delete and retention, stats, per-app style editor, AI
+connection test, permissions tab that opens by itself when a permission is
+missing. Not done: re-paste from history into the previous app (copy only),
+"fix and add to dictionary" from a history entry, a guided multi-step
+onboarding (the Permissions tab stands in for it).
+
 - History: SQLite at `~/.local/state/codewithvoice/history.db` with raw text,
   final text, app, timestamp, duration, and optional audio (off by default,
   with a retention setting). Searchable list with copy, re-paste, and "fix

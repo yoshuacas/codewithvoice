@@ -12,24 +12,18 @@ dictate leaves your Mac.
 You need an AWS profile that can call Bedrock, and the model
 `us.anthropic.claude-haiku-5-5` enabled in that account.
 
-1. Open `~/.config/codewithvoice/config.json` (quit the app first; it
-   rewrites this file when a menu setting changes).
-2. Set the profile and region:
+1. Open **Settings… → AI**.
+2. Under **Connection**, enter your **AWS profile** and **Region**. Leave the
+   profile empty to use your default AWS credentials.
+3. Click **Test connection**. "Claude answered" means the profile, region, and
+   model all work; otherwise the reason is shown.
 
-    ```json
-    "ai_aws_profile": "bedrock",
-    "ai_aws_region": "us-east-1"
-    ```
-
-3. Start the app again.
-
-Leave `ai_aws_profile` as `null` to use your default AWS credentials.
 
 ## Turn on AI edit
 
 1. Turn **Live typing** off. AI edit rewrites the whole sentence, so it works
    on the text pasted at release, the same as [text cleanup](clean-up-dictation.md).
-2. Choose **AI → AI edit** in the menu.
+2. Turn on **AI edit** under **Settings… → AI**.
 3. Dictate. The Flow Bar shows your words, then `Polishing`, then `✓`.
 
 What it changes:
@@ -76,15 +70,9 @@ AI edit adjusts tone to the app that has keyboard focus:
 | `code` | Terminal, iTerm2, Warp, Ghostty, VS Code, Cursor, Xcode, IntelliJ, PyCharm | Changes as little as possible; keeps commands and technical terms |
 | `neutral` | everything else | Plain cleanup in your own words |
 
-To change the style for an app, or to keep AI edit away from it, add its
-bundle identifier to `styles` in the config file:
-
-```json
-"styles": {
-  "com.apple.Notes": "off",
-  "com.apple.mail": "casual"
-}
-```
+To change the style for an app, or to keep AI edit away from it, use the
+**Style per app** table under **Settings… → AI**: pick a style next to an app,
+or add an app by its bundle identifier.
 
 `off` means text typed into that app is never sent to Claude; it gets the
 rule-based cleanup. To find an app's bundle identifier, run
@@ -92,7 +80,7 @@ rule-based cleanup. To find an app's bundle identifier, run
 
 ## Command Mode: edit selected text by voice
 
-1. Choose **AI → Command Mode (Right Option + Right Shift)** in the menu.
+1. Turn on **Command Mode** under **Settings… → AI**.
 2. Select some text in any app.
 3. Hold **Right Option**, press **Right Shift** right away, and say what to do:
    "make this shorter", "translate to Spanish", "turn this into bullet points".

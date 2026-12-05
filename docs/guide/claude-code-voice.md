@@ -92,7 +92,7 @@ running with `●` in the menu bar.
 - **Summary length/style** — edit `PROMPT` in `hooks/speak-summary.py`.
 - **Summarizer model** — `SUMMARY_MODEL` in the same file (default `haiku`:
   fast and cheap; each summary costs roughly 500 input tokens).
-- **Voice** — the spool uses the same voice as ⌃⌥S (menu bar → Voice).
+- **Voice** — the spool uses the same voice as ⌃⌥S (Settings… → General → Voice).
 
 ## If you hear nothing
 

@@ -16,9 +16,11 @@ from . import (
     clips,
     context,
     diagnostics,
+    history,
     llm,
     login_item,
     logutil,
+    permissions,
     pipeline,
     replacements,
     vocabulary,
@@ -36,6 +38,7 @@ from .overlay import Overlay
 from .playback import play_async
 from .recorder import Recorder
 from .selection import grab_selection
+from .settings_window import SettingsWindow
 from .speech_clean import clean_for_speech
 from .spool import SpoolWatcher
 from .state import Runtime, load_config, save_config
@@ -107,12 +110,6 @@ CLEANUP_STAGES = [
         lambda t: replacements.expand_snippets(t, replacements.load(replacements.SNIPPETS_PATH)),
     ),
 ]
-# Menu label -> config key for the toggleable stages.
-CLEANUP_TOGGLES = {
-    "Remove filler words": "remove_fillers",
-    "Spoken punctuation": "spoken_punctuation",
-    "Numbered lists": "format_lists",
-}
 
 
 def vocabulary_prompt() -> str | None:
@@ -146,6 +143,44 @@ def stuck_action(state: str, age: float, key_source: str | None) -> str | None:
     ):
         return "stop-recording"
     return None
+
+
+_BOOL_SETTINGS = frozenset(
+    {
+        "live_typing", "mute_summaries", "overlay", "overlay_hidden_from_capture",
+        "sounds", "remove_fillers", "spoken_punctuation", "format_lists",
+        "save_clips", "ai_edit", "command_mode", "history",
+    }
+)
+
+
+def validate_setting(key: str, value) -> str | None:
+    """Error message if `value` is not acceptable for config key `key`."""
+    if key in _BOOL_SETTINGS:
+        return None if isinstance(value, bool) else f"{key} must be true or false."
+    if key == "voice":
+        return None if value in VOICES else "Unknown voice."
+    if key == "asr_model":
+        return None if value in asr.MODELS.values() else "Unknown speech model."
+    if key == "language":
+        codes = {v or "auto" for v in asr.LANGUAGES.values()}
+        return None if value in codes else "Unknown language."
+    if key in ("input_device", "ai_aws_profile"):
+        ok = value is None or (isinstance(value, str) and value.strip() == value and value)
+        return None if ok else f"{key} must be a name or empty."
+    if key in ("ai_aws_region", "ai_model"):
+        ok = isinstance(value, str) and value and " " not in value
+        return None if ok else f"{key} must be a non-empty value without spaces."
+    if key == "history_days":
+        ok = isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= 3650
+        return None if ok else "History days must be a whole number from 1 to 3650."
+    if key == "styles":
+        allowed = {*ai_edit.STYLES, ai_edit.STYLE_OFF}
+        ok = isinstance(value, dict) and all(
+            isinstance(k, str) and k and v in allowed for k, v in value.items()
+        )
+        return None if ok else "Styles must map an app bundle id to a known style."
+    return f"Unknown setting: {key}"
 
 
 def _wav_seconds(wav: bytes) -> float:
@@ -245,6 +280,7 @@ class VoiceBarApp(rumps.App):
             on_ptt_command=self._on_ptt_command,
         )
         self._spool = SpoolWatcher(on_text=self._on_spool_text)
+        self._settings = SettingsWindow(self)
         self._build_menu()
         self._hotkeys.start()
         threading.Thread(target=self._load_engines, daemon=True).start()
@@ -283,6 +319,12 @@ class VoiceBarApp(rumps.App):
         self.title = self._idle_icon()
         self.status_item.title = f"Status: ready ({self._load_seconds:.0f}s load)"
         self._spool.start()  # only accept speak requests once Kokoro is up
+        # First run, or a permission was revoked: show what is missing and
+        # where to grant it, instead of hotkeys that silently do nothing.
+        missing = [k for k, v in permissions.status().items() if v != "granted"]
+        if missing:
+            print(f"[permissions] not granted: {', '.join(missing)}", flush=True)
+            self._settings.show("permissions")
 
     def _on_load_failed(self, msg: str) -> None:
         self.title = ICON_WARN
@@ -292,115 +334,36 @@ class VoiceBarApp(rumps.App):
     # ---------- menu ----------
 
     def _build_menu(self) -> None:
+        """The menu holds status and the few things worth one click; every
+        other setting lives in the settings window (settings_window.py)."""
         self.status_item = rumps.MenuItem("Status: loading models…")
-
-        self.voice_menu = rumps.MenuItem("Voice")
-        for v in VOICES:
-            mi = rumps.MenuItem(v, callback=self._on_voice_pick)
-            mi.state = 1 if v == self.config.get("voice", DEFAULT_VOICE) else 0
-            self.voice_menu[v] = mi
-
         self.mic_menu = rumps.MenuItem("Microphone")
-        self._rebuild_mic_menu()
-
-        self.model_menu = rumps.MenuItem("Speech model")
-        for label, repo in asr.MODELS.items():
-            mi = rumps.MenuItem(label, callback=self._on_model_pick)
-            mi.state = 1 if repo == asr.MODEL_REPO else 0
-            self.model_menu[label] = mi
-
-        self.language_menu = rumps.MenuItem("Language")
-        for label, code in asr.LANGUAGES.items():
-            mi = rumps.MenuItem(label, callback=self._on_language_pick)
-            mi.state = 1 if code == asr.LANGUAGE else 0
-            self.language_menu[label] = mi
-
-        self.cleanup_menu = rumps.MenuItem("Text cleanup")
-        note = rumps.MenuItem("Applies when Live typing is off")
-        self.cleanup_menu[note.title] = note
-        self.cleanup_menu.add(None)
-        for label, key in CLEANUP_TOGGLES.items():
-            mi = rumps.MenuItem(label, callback=self._on_cleanup_toggle)
-            mi.state = 1 if self.config.get(key, True) else 0
-            self.cleanup_menu[label] = mi
-        self.cleanup_menu.add(None)
-        self.cleanup_menu["Edit dictionary…"] = rumps.MenuItem(
-            "Edit dictionary…", callback=self._on_edit_dictionary
-        )
-        self.cleanup_menu["Edit snippets…"] = rumps.MenuItem(
-            "Edit snippets…", callback=self._on_edit_snippets
-        )
-
-        self.ai_menu = rumps.MenuItem("AI")
-        for line in ("Sends text to Claude on your AWS account", "AI edit applies when Live typing is off"):
-            self.ai_menu[line] = rumps.MenuItem(line)
-        self.ai_menu.add(None)
-        self.ai_edit_item = rumps.MenuItem("AI edit", callback=self._on_ai_toggle)
-        self.ai_edit_item.state = 1 if self.config.get("ai_edit", False) else 0
-        self.ai_menu["AI edit"] = self.ai_edit_item
-        self.command_mode_item = rumps.MenuItem(
-            "Command Mode (Right Option + Right Shift)", callback=self._on_ai_toggle
-        )
-        self.command_mode_item.state = 1 if self.config.get("command_mode", False) else 0
-        self.ai_menu[self.command_mode_item.title] = self.command_mode_item
-
-        self.save_clips_item = rumps.MenuItem(
-            "Save clips for benchmarking", callback=self._on_save_clips_toggle
-        )
-        self.save_clips_item.state = 1 if self.config.get("save_clips", False) else 0
-
-        self.live_typing_item = rumps.MenuItem(
-            "Live typing", callback=self._on_live_typing_toggle
-        )
-        self.live_typing_item.state = 1 if self.config.get("live_typing", True) else 0
-
-        self.overlay_item = rumps.MenuItem("Flow Bar", callback=self._on_overlay_toggle)
-        self.overlay_item.state = 1 if self.config.get("overlay", True) else 0
-
-        self.sounds_item = rumps.MenuItem("Sounds", callback=self._on_sounds_toggle)
-        self.sounds_item.state = 1 if self.config.get("sounds", False) else 0
-
+        self.live_typing_item = rumps.MenuItem("Live typing", callback=self._on_menu_toggle)
         self.mute_summaries_item = rumps.MenuItem(
-            "Mute summaries", callback=self._on_mute_summaries_toggle
+            "Mute summaries", callback=self._on_menu_toggle
         )
-        self.mute_summaries_item.state = (
-            1 if self.config.get("mute_summaries", False) else 0
-        )
-
         self.interview_item = rumps.MenuItem(
             "Start interview recording", callback=self._on_interview_toggle
         )
-
-        extras = []
-        if bundle.is_bundled():
-            # Only the .app can register itself as a login item (SMAppService
-            # needs a main bundle); from a source checkout use `make login`.
-            self.login_item_item = rumps.MenuItem(
-                "Start at Login", callback=self._on_login_item_toggle
-            )
-            self.login_item_item.state = 1 if login_item.is_enabled() else 0
-            extras.append(self.login_item_item)
-
         self.menu = [
             self.status_item,
             self.interview_item,
             self.mic_menu,
-            self.model_menu,
-            self.language_menu,
-            rumps.MenuItem("Edit vocabulary…", callback=self._on_edit_vocabulary),
-            self.voice_menu,
             self.live_typing_item,
-            self.cleanup_menu,
-            self.ai_menu,
-            self.overlay_item,
-            self.sounds_item,
             self.mute_summaries_item,
-            *extras,
             None,
-            self.save_clips_item,
+            rumps.MenuItem("Settings…", callback=self._on_open_settings),
+            rumps.MenuItem("History…", callback=self._on_open_history),
             rumps.MenuItem("Copy diagnostics", callback=self._on_copy_diagnostics),
             rumps.MenuItem("Quit", callback=self._on_quit),
         ]
+        self._sync_menu()
+
+    def _sync_menu(self) -> None:
+        """Make the menu show the current config. Main thread only."""
+        self.live_typing_item.state = 1 if self.config.get("live_typing", True) else 0
+        self.mute_summaries_item.state = 1 if self.config.get("mute_summaries", False) else 0
+        self._rebuild_mic_menu()
 
     def _rebuild_mic_menu(self) -> None:
         """(Re)fill the Microphone submenu from PortAudio's current device
@@ -427,12 +390,17 @@ class VoiceBarApp(rumps.App):
 
     def _on_mic_pick(self, sender: rumps.MenuItem) -> None:
         title = str(sender.title)
-        chosen = None if title == MIC_DEFAULT_LABEL else title
-        self.config["input_device"] = chosen
-        save_config(self.config)
-        self.recorder.device = chosen  # read at the next mic open
-        self._rebuild_mic_menu()
-        print(f"[devices] input device set to {chosen or 'system default'}", flush=True)
+        self.apply_setting("input_device", None if title == MIC_DEFAULT_LABEL else title)
+
+    def _on_menu_toggle(self, sender: rumps.MenuItem) -> None:
+        key = "live_typing" if sender is self.live_typing_item else "mute_summaries"
+        self.apply_setting(key, not sender.state)
+
+    def _on_open_settings(self, _sender) -> None:
+        self._settings.show("general")
+
+    def _on_open_history(self, _sender) -> None:
+        self._settings.show("history")
 
     def _on_copy_diagnostics(self, _sender) -> None:
         with self._ptt_lock:
@@ -458,26 +426,86 @@ class VoiceBarApp(rumps.App):
             return
         _notify("Diagnostics copied", "Paste the report wherever you need it.")
 
-    def _on_live_typing_toggle(self, sender: rumps.MenuItem) -> None:
-        sender.state = 0 if sender.state else 1
-        self.config["live_typing"] = bool(sender.state)
+    # ---------- settings ----------
+
+    def apply_setting(self, key: str, value) -> str | None:
+        """Validate and apply one setting, with its side effects, and save.
+        Returns an error message, or None on success. Main thread only.
+
+        The single entry point for the menu and the settings window, so a
+        setting behaves the same wherever it is changed.
+        """
+        if key == "start_at_login":
+            if not bundle.is_bundled():
+                return "Start at login is available in the installed app only."
+            return login_item.set_enabled(bool(value))
+        error = validate_setting(key, value)
+        if error is not None:
+            return error
+        if key == "asr_model":
+            return self._start_model_switch(value)  # saved once the model loads
+        self.config[key] = value
         save_config(self.config)
 
-    def _on_model_pick(self, sender: rumps.MenuItem) -> None:
-        label = str(sender.title)
-        repo = asr.MODELS[label]
+        if key == "input_device":
+            self.recorder.device = value  # read at the next mic open
+            print(f"[devices] input device set to {value or 'system default'}", flush=True)
+        elif key == "language":
+            asr.LANGUAGE = None if value == "auto" else value  # read at the next pass
+        elif key == "overlay":
+            self.overlay.set_enabled(value)
+        elif key in ("ai_edit", "command_mode"):
+            if value:
+                # Surfaces credential problems now rather than at the first edit.
+                llm.warm_async(on_result=self._set_ai_error, **self._llm_options())
+            elif not (self.config.get("ai_edit") or self.config.get("command_mode")):
+                self._set_ai_error(None)  # AI is off: nothing to be unavailable
+        elif key == "save_clips" and value:
+            _notify("Saving clips", f"Audio and text of each dictation go to {clips.CLIPS_DIR}")
+        self._sync_menu()
+        return None
+
+    def settings_state(self) -> dict:
+        """Everything the settings window shows. Main thread only."""
+        return {
+            "version": diagnostics._version(),
+            "bundled": bundle.is_bundled(),
+            "config": {**self.config, "styles": dict(self.config.get("styles") or {})},
+            "start_at_login": login_item.is_enabled() if bundle.is_bundled() else None,
+            "status": str(self.status_item.title),
+            "ai_error": self._ai_error,
+            "engines_ready": self._engines_ready,
+            "options": {
+                "voices": VOICES,
+                "models": [{"label": k, "value": v} for k, v in asr.MODELS.items()],
+                "languages": [
+                    {"label": k, "value": v or "auto"} for k, v in asr.LANGUAGES.items()
+                ],
+                "styles": [*ai_edit.STYLES, ai_edit.STYLE_OFF],
+                "mics": list(dict.fromkeys(recorder_mod.list_input_devices())),
+            },
+            "default_styles": ai_edit.DEFAULT_APP_STYLES,
+            "paths": {
+                "clips": str(clips.CLIPS_DIR),
+                "log": str(diagnostics.LOG_PATH),
+                "history": str(history.DB_PATH),
+            },
+        }
+
+    def _start_model_switch(self, repo: str) -> str | None:
         if repo == asr.MODEL_REPO:
-            return
+            return None
+        label = next(k for k, v in asr.MODELS.items() if v == repo)
         with self._ptt_lock:
             busy = self._ptt_state != "idle"
         if not self._engines_ready or busy or self._interview is not None:
-            _notify("Busy", "Wait for the current task to finish, then switch models.")
-            return
+            return "Busy. Wait for the current task to finish, then switch models."
         # Presses during the switch get the "still loading" notice.
         self._engines_ready = False
         self.title = ICON_BUSY
         self.status_item.title = f"Status: loading {label} (downloads on first use)…"
         threading.Thread(target=self._switch_model, args=(label, repo), daemon=True).start()
+        return None
 
     def _switch_model(self, label: str, repo: str) -> None:
         previous = asr.MODEL_REPO
@@ -502,8 +530,6 @@ class VoiceBarApp(rumps.App):
 
     def _on_model_switched(self, label: str, error: str | None) -> None:
         self._engines_ready = True
-        for item_label, repo in asr.MODELS.items():
-            self.model_menu[item_label].state = 1 if repo == asr.MODEL_REPO else 0
         self.title = self._idle_icon()
         self._set_status_ready()
         if error is not None:
@@ -511,79 +537,12 @@ class VoiceBarApp(rumps.App):
         else:
             _notify("Speech model ready", label)
 
-    def _on_language_pick(self, sender: rumps.MenuItem) -> None:
-        label = str(sender.title)
-        code = asr.LANGUAGES[label]
-        asr.LANGUAGE = code  # read at the next pass
-        self.config["language"] = code or "auto"
-        save_config(self.config)
-        for item_label in asr.LANGUAGES:
-            self.language_menu[item_label].state = 1 if item_label == label else 0
-
-    def _on_edit_vocabulary(self, _sender) -> None:
-        try:
-            path = vocabulary.ensure_file()
-            subprocess.Popen(["/usr/bin/open", "-t", str(path)])
-        except Exception as e:  # noqa: BLE001
-            self._warn("Vocabulary", f"Could not open the vocabulary file: {e}")
-
     def _llm_options(self) -> dict:
         return {
             "profile": self.config.get("ai_aws_profile") or None,
             "region": self.config.get("ai_aws_region") or llm.DEFAULT_REGION,
             "model": self.config.get("ai_model") or llm.DEFAULT_MODEL,
         }
-
-    def _on_ai_toggle(self, sender: rumps.MenuItem) -> None:
-        key = "ai_edit" if sender is self.ai_edit_item else "command_mode"
-        sender.state = 0 if sender.state else 1
-        self.config[key] = bool(sender.state)
-        save_config(self.config)
-        if sender.state:
-            # Surfaces credential problems now rather than at the first edit.
-            llm.warm_async(on_result=self._set_ai_error, **self._llm_options())
-        elif not (self.config.get("ai_edit") or self.config.get("command_mode")):
-            self._set_ai_error(None)  # AI is off: nothing to be unavailable
-
-    def _on_cleanup_toggle(self, sender: rumps.MenuItem) -> None:
-        sender.state = 0 if sender.state else 1
-        self.config[CLEANUP_TOGGLES[str(sender.title)]] = bool(sender.state)
-        save_config(self.config)
-
-    def _open_rules_file(self, path, template: str, what: str) -> None:
-        try:
-            replacements.ensure_file(path, template)
-            subprocess.Popen(["/usr/bin/open", "-t", str(path)])
-        except Exception as e:  # noqa: BLE001
-            self._warn(what, f"Could not open the {what.lower()} file: {e}")
-
-    def _on_edit_dictionary(self, _sender) -> None:
-        self._open_rules_file(
-            replacements.DICTIONARY_PATH, replacements.DICTIONARY_TEMPLATE, "Dictionary"
-        )
-
-    def _on_edit_snippets(self, _sender) -> None:
-        self._open_rules_file(
-            replacements.SNIPPETS_PATH, replacements.SNIPPETS_TEMPLATE, "Snippets"
-        )
-
-    def _on_save_clips_toggle(self, sender: rumps.MenuItem) -> None:
-        sender.state = 0 if sender.state else 1
-        self.config["save_clips"] = bool(sender.state)
-        save_config(self.config)
-        if sender.state:
-            _notify("Saving clips", f"Audio and text of each dictation go to {clips.CLIPS_DIR}")
-
-    def _on_overlay_toggle(self, sender: rumps.MenuItem) -> None:
-        sender.state = 0 if sender.state else 1
-        self.config["overlay"] = bool(sender.state)
-        save_config(self.config)
-        self.overlay.set_enabled(bool(sender.state))
-
-    def _on_sounds_toggle(self, sender: rumps.MenuItem) -> None:
-        sender.state = 0 if sender.state else 1
-        self.config["sounds"] = bool(sender.state)
-        save_config(self.config)
 
     def _play_cue(self, name: str) -> None:
         if not self.config.get("sounds", False):
@@ -597,19 +556,6 @@ class VoiceBarApp(rumps.App):
                 sound.play()
 
         AppHelper.callAfter(_play)
-
-    def _on_mute_summaries_toggle(self, sender: rumps.MenuItem) -> None:
-        sender.state = 0 if sender.state else 1
-        self.config["mute_summaries"] = bool(sender.state)
-        save_config(self.config)
-
-    def _on_login_item_toggle(self, sender: rumps.MenuItem) -> None:
-        want = not sender.state
-        err = login_item.set_enabled(want)
-        if err is not None:
-            _notify("Start at Login failed", err)
-            return
-        sender.state = 1 if want else 0
 
     def _on_interview_toggle(self, sender: rumps.MenuItem) -> None:
         if self._interview is not None:
@@ -677,13 +623,6 @@ class VoiceBarApp(rumps.App):
         self._flash_title(ICON_OK)
         if path is not None:
             _notify("Interview saved", str(path))
-
-    def _on_voice_pick(self, sender: rumps.MenuItem) -> None:
-        for v in VOICES:
-            self.voice_menu[v].state = 0
-        sender.state = 1
-        self.config["voice"] = str(sender.title)
-        save_config(self.config)
 
     def _on_quit(self, _sender) -> None:
         if self._interview is not None:
@@ -1196,8 +1135,9 @@ class VoiceBarApp(rumps.App):
             return
 
         self._ai_fell_back = False
+        raw_text = text
         if self._ptt_command and not self._typed_any:
-            self._run_command(text)
+            self._run_command(text, _wav_seconds(wav))
             return
 
         if streamer and not streamer.preview_only and self._typed_any:
@@ -1227,6 +1167,7 @@ class VoiceBarApp(rumps.App):
 
         if ok:
             Runtime.last_injected = full_text
+            self._remember(full_text, raw_text, _wav_seconds(wav), "dictation")
             self._set_status_ready()
             self._flash_title(ICON_OK)
             if self._ai_fell_back:
@@ -1263,7 +1204,23 @@ class VoiceBarApp(rumps.App):
                 self._ai_fell_back = True
         return pipeline.run(raw, CLEANUP_STAGES, self.config)
 
-    def _run_command(self, instruction: str) -> None:
+    def _remember(self, final: str, raw: str, seconds: float, mode: str) -> None:
+        """Add a dictation to the local history, when history is on."""
+        if not self.config.get("history", True):
+            return
+        try:
+            history.add(
+                final,
+                raw=raw,
+                app=context.frontmost_bundle_id(),
+                seconds=seconds,
+                mode=mode,
+                days=int(self.config.get("history_days", history.DEFAULT_DAYS)),
+            )
+        except Exception as e:  # noqa: BLE001
+            print(f"[history] save failed: {e}", flush=True)
+
+    def _run_command(self, instruction: str, seconds: float = 0.0) -> None:
         """Command Mode: apply the spoken instruction to the selected text and
         paste the result over it."""
         self.overlay.show_busy("Editing")
@@ -1283,6 +1240,7 @@ class VoiceBarApp(rumps.App):
         print(f"[ai] command in {time.time() - t0:.2f}s", flush=True)
         if inject_text(result):
             Runtime.last_injected = result
+            self._remember(result, instruction, seconds, "command")
             self._set_status_ready()
             self._flash_title(ICON_OK)
             self.overlay.show_done()
