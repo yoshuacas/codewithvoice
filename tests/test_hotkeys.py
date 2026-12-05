@@ -58,3 +58,25 @@ def test_our_own_typing_and_other_modifiers_never_cancel():
     assert cancel_reason(keyboard.Key.esc, 0.2, injected=True) is None
     assert cancel_reason(keyboard.Key.shift, 0.2, injected=False) is None
     assert cancel_reason(keyboard.Key.cmd, 0.2, injected=False) is None
+
+
+# ---------- Command Mode chord ----------
+
+
+def test_right_shift_during_the_hold_signals_command_mode_not_cancel():
+    from voicebar.hotkeys import HotkeyManager
+
+    events = []
+    m = HotkeyManager(
+        lambda: events.append("down"),
+        lambda: events.append("up"),
+        lambda: None,
+        on_ptt_cancel=lambda r: events.append(f"cancel:{r}"),
+        on_ptt_command=lambda: events.append("command"),
+    )
+    m._on_press(keyboard.Key.shift_r)  # not holding Right Option: ignored
+    m._on_press(keyboard.Key.alt_r)
+    m._on_press(keyboard.Key.shift_r)
+    m._on_press(keyboard.Key.shift_r, True)  # injected: ignored
+    m._on_release(keyboard.Key.alt_r)
+    assert events == ["down", "command", "up"]

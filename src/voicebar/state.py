@@ -22,6 +22,20 @@ DEFAULT_CONFIG = {
     # detects the language per clip.
     "asr_model": "mlx-community/whisper-small-mlx-q4",
     "language": "en",
+    # Text cleanup stages (cleanup.py); they run when Live typing is off.
+    "remove_fillers": True,
+    "spoken_punctuation": True,
+    "format_lists": True,
+    # AI edit and Command Mode (ai_edit.py). Both send text to Claude on
+    # Amazon Bedrock through the AWS profile below, so both are off until
+    # the user turns them on. "styles" maps an app's bundle id to a style
+    # name (neutral, formal, casual, code) or "off".
+    "ai_edit": False,
+    "command_mode": False,
+    "ai_aws_profile": None,
+    "ai_aws_region": "us-east-1",
+    "ai_model": "us.anthropic.claude-haiku-5-5",
+    "styles": {},
     # Save each dictation's audio + text for benchmarking (clips.py).
     "save_clips": False,
 }

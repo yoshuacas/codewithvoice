@@ -9,7 +9,20 @@ from pathlib import Path
 import rumps
 from PyObjCTools import AppHelper
 
-from . import bundle, clips, diagnostics, login_item, logutil, vocabulary
+from . import (
+    ai_edit,
+    bundle,
+    cleanup,
+    clips,
+    context,
+    diagnostics,
+    llm,
+    login_item,
+    logutil,
+    pipeline,
+    replacements,
+    vocabulary,
+)
 from . import recorder as recorder_mod
 from .engine import asr, tts
 from .hotkeys import (
@@ -41,6 +54,10 @@ VOICES = [
 ]
 
 ICON_IDLE = "●"
+# Idle while an AI feature is on but Claude can't be reached: dictation still
+# works (rule-based cleanup), in a reduced way. A yellow dot, because menu-bar
+# text is drawn monochrome and only an emoji can carry color.
+ICON_AI_DOWN = "🟡"
 ICON_REC = "🔴"
 ICON_INTERVIEW = "🎙"
 ICON_BUSY = "⏳"
@@ -73,6 +90,36 @@ STUCK_FINISHING_SECONDS = 180.0
 UNWATCHED_RECORDING_MAX_SECONDS = 600.0
 
 MIC_DEFAULT_LABEL = "System default"
+
+# Text cleanup, in order. Runs on the paste path only (Live typing off):
+# words typed live are final and never rewritten. Snippets go last so an
+# expansion (a URL, a signature) is never touched by the other rules.
+CLEANUP_STAGES = [
+    pipeline.Stage(
+        "dictionary",
+        lambda t: replacements.apply(t, replacements.load(replacements.DICTIONARY_PATH)),
+    ),
+    pipeline.Stage("fillers", cleanup.remove_fillers, "remove_fillers"),
+    pipeline.Stage("punctuation", cleanup.spoken_punctuation, "spoken_punctuation"),
+    pipeline.Stage("lists", cleanup.format_lists, "format_lists"),
+    pipeline.Stage(
+        "snippets",
+        lambda t: replacements.expand_snippets(t, replacements.load(replacements.SNIPPETS_PATH)),
+    ),
+]
+# Menu label -> config key for the toggleable stages.
+CLEANUP_TOGGLES = {
+    "Remove filler words": "remove_fillers",
+    "Spoken punctuation": "spoken_punctuation",
+    "Numbered lists": "format_lists",
+}
+
+
+def vocabulary_prompt() -> str | None:
+    """Whisper prompt: the vocabulary file plus the dictionary's corrected
+    spellings (if "super base -> Supabase" is a rule, hint "Supabase")."""
+    terms = vocabulary.load_terms() + replacements.targets(replacements.DICTIONARY_PATH)
+    return vocabulary.build_prompt(list(dict.fromkeys(terms)))
 
 # A recording with less audio than this (after the mic's startup gap is
 # stripped) was a tap of the key, not speech: it is discarded without running
@@ -141,7 +188,7 @@ class VoiceBarApp(rumps.App):
         asr.MODEL_REPO = str(self.config.get("asr_model") or asr.DEFAULT_MODEL)
         language = self.config.get("language", "en")
         asr.LANGUAGE = None if language in (None, "auto") else str(language)
-        asr.prompt_provider = vocabulary.current_prompt
+        asr.prompt_provider = vocabulary_prompt
         self.recorder = Recorder(device=self.config.get("input_device"))
         self.overlay = Overlay(
             hidden_from_capture=self.config.get("overlay_hidden_from_capture", True),
@@ -156,6 +203,11 @@ class VoiceBarApp(rumps.App):
         self._ptt_state_since = time.monotonic()
         self._ptt_release_pending = False
         self._ptt_cancel_pending = False
+        # Command Mode: Right Shift was pressed during this hold, so the
+        # recording is an instruction for the selected text. _typed_any is
+        # whether live typing has put words in the app during this hold.
+        self._ptt_command = False
+        self._typed_any = False
         self._ptt_lock = threading.Lock()
         # Each press gets a generation number so a watchdog from an earlier
         # press can't stop a later one. _ptt_key_source is the key-state
@@ -177,6 +229,10 @@ class VoiceBarApp(rumps.App):
         # True while the sticky ⚠ on screen is a mic-open failure, so a later
         # successful device re-scan can clear it without waiting for a press.
         self._mic_error = False
+        # Why Claude couldn't be reached on the last attempt, or None when AI
+        # is working or off. While set, the idle icon is ICON_AI_DOWN.
+        self._ai_error: str | None = None
+        self._ai_fell_back = False  # the dictation in progress used the fallback
         self._started_at = time.time()
         self._interview: InterviewSession | None = None
         self._engines_ready = False
@@ -186,6 +242,7 @@ class VoiceBarApp(rumps.App):
             on_ptt_up=self._on_ptt_up,
             on_speak=self._on_speak,
             on_ptt_cancel=self._on_ptt_cancel,
+            on_ptt_command=self._on_ptt_command,
         )
         self._spool = SpoolWatcher(on_text=self._on_spool_text)
         self._build_menu()
@@ -223,7 +280,7 @@ class VoiceBarApp(rumps.App):
 
     def _on_load_ready(self) -> None:
         self._engines_ready = True
-        self.title = ICON_IDLE
+        self.title = self._idle_icon()
         self.status_item.title = f"Status: ready ({self._load_seconds:.0f}s load)"
         self._spool.start()  # only accept speak requests once Kokoro is up
 
@@ -257,6 +314,35 @@ class VoiceBarApp(rumps.App):
             mi = rumps.MenuItem(label, callback=self._on_language_pick)
             mi.state = 1 if code == asr.LANGUAGE else 0
             self.language_menu[label] = mi
+
+        self.cleanup_menu = rumps.MenuItem("Text cleanup")
+        note = rumps.MenuItem("Applies when Live typing is off")
+        self.cleanup_menu[note.title] = note
+        self.cleanup_menu.add(None)
+        for label, key in CLEANUP_TOGGLES.items():
+            mi = rumps.MenuItem(label, callback=self._on_cleanup_toggle)
+            mi.state = 1 if self.config.get(key, True) else 0
+            self.cleanup_menu[label] = mi
+        self.cleanup_menu.add(None)
+        self.cleanup_menu["Edit dictionary…"] = rumps.MenuItem(
+            "Edit dictionary…", callback=self._on_edit_dictionary
+        )
+        self.cleanup_menu["Edit snippets…"] = rumps.MenuItem(
+            "Edit snippets…", callback=self._on_edit_snippets
+        )
+
+        self.ai_menu = rumps.MenuItem("AI")
+        for line in ("Sends text to Claude on your AWS account", "AI edit applies when Live typing is off"):
+            self.ai_menu[line] = rumps.MenuItem(line)
+        self.ai_menu.add(None)
+        self.ai_edit_item = rumps.MenuItem("AI edit", callback=self._on_ai_toggle)
+        self.ai_edit_item.state = 1 if self.config.get("ai_edit", False) else 0
+        self.ai_menu["AI edit"] = self.ai_edit_item
+        self.command_mode_item = rumps.MenuItem(
+            "Command Mode (Right Option + Right Shift)", callback=self._on_ai_toggle
+        )
+        self.command_mode_item.state = 1 if self.config.get("command_mode", False) else 0
+        self.ai_menu[self.command_mode_item.title] = self.command_mode_item
 
         self.save_clips_item = rumps.MenuItem(
             "Save clips for benchmarking", callback=self._on_save_clips_toggle
@@ -304,6 +390,8 @@ class VoiceBarApp(rumps.App):
             rumps.MenuItem("Edit vocabulary…", callback=self._on_edit_vocabulary),
             self.voice_menu,
             self.live_typing_item,
+            self.cleanup_menu,
+            self.ai_menu,
             self.overlay_item,
             self.sounds_item,
             self.mute_summaries_item,
@@ -416,7 +504,7 @@ class VoiceBarApp(rumps.App):
         self._engines_ready = True
         for item_label, repo in asr.MODELS.items():
             self.model_menu[item_label].state = 1 if repo == asr.MODEL_REPO else 0
-        self.title = ICON_IDLE
+        self.title = self._idle_icon()
         self._set_status_ready()
         if error is not None:
             self._warn("Model switch failed", f"{label}: {error}")
@@ -438,6 +526,46 @@ class VoiceBarApp(rumps.App):
             subprocess.Popen(["/usr/bin/open", "-t", str(path)])
         except Exception as e:  # noqa: BLE001
             self._warn("Vocabulary", f"Could not open the vocabulary file: {e}")
+
+    def _llm_options(self) -> dict:
+        return {
+            "profile": self.config.get("ai_aws_profile") or None,
+            "region": self.config.get("ai_aws_region") or llm.DEFAULT_REGION,
+            "model": self.config.get("ai_model") or llm.DEFAULT_MODEL,
+        }
+
+    def _on_ai_toggle(self, sender: rumps.MenuItem) -> None:
+        key = "ai_edit" if sender is self.ai_edit_item else "command_mode"
+        sender.state = 0 if sender.state else 1
+        self.config[key] = bool(sender.state)
+        save_config(self.config)
+        if sender.state:
+            # Surfaces credential problems now rather than at the first edit.
+            llm.warm_async(on_result=self._set_ai_error, **self._llm_options())
+        elif not (self.config.get("ai_edit") or self.config.get("command_mode")):
+            self._set_ai_error(None)  # AI is off: nothing to be unavailable
+
+    def _on_cleanup_toggle(self, sender: rumps.MenuItem) -> None:
+        sender.state = 0 if sender.state else 1
+        self.config[CLEANUP_TOGGLES[str(sender.title)]] = bool(sender.state)
+        save_config(self.config)
+
+    def _open_rules_file(self, path, template: str, what: str) -> None:
+        try:
+            replacements.ensure_file(path, template)
+            subprocess.Popen(["/usr/bin/open", "-t", str(path)])
+        except Exception as e:  # noqa: BLE001
+            self._warn(what, f"Could not open the {what.lower()} file: {e}")
+
+    def _on_edit_dictionary(self, _sender) -> None:
+        self._open_rules_file(
+            replacements.DICTIONARY_PATH, replacements.DICTIONARY_TEMPLATE, "Dictionary"
+        )
+
+    def _on_edit_snippets(self, _sender) -> None:
+        self._open_rules_file(
+            replacements.SNIPPETS_PATH, replacements.SNIPPETS_TEMPLATE, "Snippets"
+        )
 
     def _on_save_clips_toggle(self, sender: rumps.MenuItem) -> None:
         sender.state = 0 if sender.state else 1
@@ -570,8 +698,30 @@ class VoiceBarApp(rumps.App):
 
     # ---------- main-thread title helpers ----------
 
+    def _idle_icon(self) -> str:
+        return ICON_AI_DOWN if self._ai_error else ICON_IDLE
+
     def _set_title(self, title: str) -> None:
+        if title == ICON_IDLE:
+            title = self._idle_icon()
         AppHelper.callAfter(setattr, self, "title", title)
+
+    def _set_ai_error(self, error: str | None) -> None:
+        """Record that Claude is unreachable (or reachable again) and update
+        the idle icon and status line to match. Any thread."""
+        changed = error != self._ai_error
+        self._ai_error = error
+        if not changed:
+            return
+        if error:
+            print(f"[ai] unavailable: {error}", flush=True)
+        else:
+            print("[ai] available again", flush=True)
+        with self._ptt_lock:
+            idle = self._ptt_state == "idle"
+        if idle and self._engines_ready and self._interview is None:
+            self._set_title(ICON_IDLE)  # becomes the yellow dot when down
+        self._set_status_ready()
 
     def _flash_title(self, transient: str, after: float = 0.6) -> None:
         self._set_title(transient)
@@ -583,6 +733,11 @@ class VoiceBarApp(rumps.App):
     def _set_status_ready(self) -> None:
         if self._interview is not None:
             return  # interview progress owns the status line
+        if self._ai_error:
+            self._set_status(
+                f"Status: AI unavailable, using basic cleanup — {_ellipsize(self._ai_error)}"
+            )
+            return
         self._set_status(f"Status: ready ({self._load_seconds:.0f}s load)")
 
     def _warn(self, title: str, message: str, sticky: bool = False) -> None:
@@ -632,6 +787,8 @@ class VoiceBarApp(rumps.App):
             self._set_ptt_state("starting")
             self._ptt_release_pending = False
             self._ptt_cancel_pending = False
+            self._ptt_command = False
+            self._typed_any = False
             self._ptt_gen += 1
         threading.Thread(target=self._begin_ptt, daemon=True).start()
 
@@ -655,6 +812,8 @@ class VoiceBarApp(rumps.App):
             return
         self._mic_error = False
         self._set_status_ready()  # mic works again: clear any stale warn reason
+        if self.config.get("ai_edit", False) or self.config.get("command_mode", False):
+            llm.warm_async(on_result=self._set_ai_error, **self._llm_options())
         idle = time.monotonic() - asr.last_run
         if idle > PREWARM_IDLE_SECONDS:
             threading.Thread(target=self._prewarm_asr, args=(idle,), daemon=True).start()
@@ -672,7 +831,7 @@ class VoiceBarApp(rumps.App):
                 self.recorder,
                 self._engine_lock,
                 on_delta=self._on_stream_delta if live else None,
-                on_hypothesis=self.overlay.set_preview,
+                on_hypothesis=self._on_stream_hypothesis,
             )
         with self._ptt_lock:
             cancelled = self._ptt_cancel_pending
@@ -907,7 +1066,23 @@ class VoiceBarApp(rumps.App):
                 self._hotkeys.reset_ptt()
                 self._on_ptt_up()
 
+    def _on_stream_hypothesis(self, text: str) -> None:
+        self.overlay.set_preview(("✎ " + text) if self._ptt_command else text)
+
+    def _on_ptt_command(self) -> None:
+        # Runs on pynput's event-tap thread: set a flag, nothing else.
+        if not self.config.get("command_mode", False):
+            return
+        with self._ptt_lock:
+            if self._ptt_state not in ("starting", "recording") or self._typed_any:
+                return  # too late: words are already in the app
+            self._ptt_command = True
+        self.overlay.set_preview("✎ Command: say what to do with the selection")
+
     def _on_stream_delta(self, text: str) -> None:
+        if self._ptt_command:
+            return  # a Command Mode instruction is never typed
+        self._typed_any = True
         self._typing_active = True
         try:
             ok = type_text(text)
@@ -1020,13 +1195,27 @@ class VoiceBarApp(rumps.App):
             self.overlay.show_message("No speech detected")
             return
 
-        if streamer and not streamer.preview_only and streamer.committed_words:
+        self._ai_fell_back = False
+        if self._ptt_command and not self._typed_any:
+            self._run_command(text)
+            return
+
+        if streamer and not streamer.preview_only and self._typed_any:
             tail = streamer.finalize(text)
             ok = type_text(tail)
             full_text = " ".join(streamer.committed_words)
             if tail:
                 full_text += tail
         else:
+            if streamer is None or streamer.preview_only:
+                # Live typing is off: nothing has been typed yet, so the
+                # whole transcript can be cleaned up before it is pasted.
+                text = self._clean_up(text)
+                if not text.strip():
+                    # Nothing left (the recording was only "um"): type nothing.
+                    self._set_title(ICON_IDLE)
+                    self.overlay.hide()
+                    return
             ok = inject_text(text)
             full_text = text
 
@@ -1040,9 +1229,63 @@ class VoiceBarApp(rumps.App):
             Runtime.last_injected = full_text
             self._set_status_ready()
             self._flash_title(ICON_OK)
-            self.overlay.show_done()
+            if self._ai_fell_back:
+                # Typed, but without the AI edit the user asked for.
+                self.overlay.show_notice("✓ Typed with basic cleanup (AI unavailable)")
+            else:
+                self.overlay.show_done()
             if clipped:
                 _notify("Clip cut at 30s", "Long dictation truncated.")
+        else:
+            self._warn("Paste blocked", "Likely a secure field. Text left on clipboard.")
+
+    def _clean_up(self, raw: str) -> str:
+        """Transcript -> text to paste (Live typing off). AI edit when it is
+        on and allowed for the frontmost app; the rule-based stages otherwise
+        and whenever the model fails."""
+        style = ai_edit.style_for(context.frontmost_bundle_id(), self.config.get("styles"))
+        if self.config.get("ai_edit", False) and style != ai_edit.STYLE_OFF:
+            self.overlay.show_busy("Polishing")
+            t0 = time.time()
+            try:
+                text = replacements.apply(raw, replacements.load(replacements.DICTIONARY_PATH))
+                terms = vocabulary.load_terms() + replacements.targets(replacements.DICTIONARY_PATH)
+                text = ai_edit.edit(text, style, terms[:60], **self._llm_options())
+                text = replacements.expand_snippets(
+                    text, replacements.load(replacements.SNIPPETS_PATH)
+                )
+                print(f"[ai] edit in {time.time() - t0:.2f}s (style {style})", flush=True)
+                self._set_ai_error(None)
+                return text
+            except llm.LLMError as e:
+                print(f"[ai] edit failed after {time.time() - t0:.2f}s: {e}", flush=True)
+                self._set_ai_error(str(e))
+                self._ai_fell_back = True
+        return pipeline.run(raw, CLEANUP_STAGES, self.config)
+
+    def _run_command(self, instruction: str) -> None:
+        """Command Mode: apply the spoken instruction to the selected text and
+        paste the result over it."""
+        self.overlay.show_busy("Editing")
+        selection = grab_selection()
+        if not selection:
+            self._set_title(ICON_IDLE)
+            self.overlay.show_message("Select text first", seconds=2.5)
+            return
+        t0 = time.time()
+        try:
+            result = ai_edit.command(selection, instruction, **self._llm_options())
+        except llm.LLMError as e:
+            self._set_ai_error(str(e))
+            self._warn("Command failed", str(e))
+            return
+        self._set_ai_error(None)
+        print(f"[ai] command in {time.time() - t0:.2f}s", flush=True)
+        if inject_text(result):
+            Runtime.last_injected = result
+            self._set_status_ready()
+            self._flash_title(ICON_OK)
+            self.overlay.show_done()
         else:
             self._warn("Paste blocked", "Likely a secure field. Text left on clipboard.")
 

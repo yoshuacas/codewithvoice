@@ -5,6 +5,7 @@
 | Hotkey | Action |
 |---|---|
 | **Right Option** (hold) | Push-to-talk. Records for as long as it is held (no time limit). With live typing on, confirmed words are typed during the hold; the remainder is typed on release. With live typing off, the full transcript is pasted on release. |
+| **Right Shift** (while holding Right Option) | Command Mode, when enabled: the recording becomes an instruction applied to the selected text. See [AI edit and Command Mode](../guide/ai-edit.md) |
 | **Esc** (while holding Right Option) | Cancels the recording. Nothing more is typed; the Flow Bar shows `Cancelled`. Words live typing already typed stay |
 | **⌃⌥S** | Speak the current selection through Kokoro. With no selection, re-speaks the last injected dictation. |
 
@@ -33,6 +34,7 @@ Title characters:
 |---|---|
 | `⏳` | Loading models (startup) or transcribing |
 | `●` | Idle, ready |
+| `🟡` | Idle, but an AI feature is on and Claude cannot be reached. Dictation still works with the rule-based cleanup. The `Status:` menu item shows the reason; the dot returns to `●` after the next successful AI call or when the AI features are turned off |
 | `🔴` | Recording (push-to-talk) |
 | `🎙` | Recording an interview (hands-free, long-form) |
 | `✓` | Injected/saved successfully (flashes briefly) |
@@ -51,6 +53,8 @@ Menu items:
 | `Edit vocabulary…` | Opens `~/.config/codewithvoice/vocabulary.txt` (one name or term per line) in your text editor. Changes apply to the next dictation |
 | `Voice` | One of 8 Kokoro voices; persisted |
 | `Live typing` | Toggles streaming commits; persisted |
+| `Text cleanup` | Rules applied to the transcript before it is pasted, when Live typing is off: `Remove filler words`, `Spoken punctuation`, `Numbered lists` (each persisted), plus `Edit dictionary…` and `Edit snippets…`. See [Clean up dictated text](../guide/clean-up-dictation.md) |
+| `AI` | `AI edit`: Claude polishes the transcript before it is pasted (Live typing off). `Command Mode`: edit selected text by voice. Both send text to Claude on Amazon Bedrock through your AWS account; both off by default; persisted. See [AI edit and Command Mode](../guide/ai-edit.md) |
 | `Flow Bar` | Shows or hides the floating overlay (see [Flow Bar](#flow-bar)); persisted |
 | `Sounds` | Plays a short system sound when recording starts and stops; off by default; persisted |
 | `Mute summaries` | Silences spoken Claude Code summaries (the spool path); ⌃⌥S speak-selection still works. Persisted |
@@ -75,6 +79,21 @@ defaults at startup.
 | `asr_model` | string | `"mlx-community/whisper-small-mlx-q4"` | Hugging Face repo of the whisper model |
 | `language` | string | `"en"` | Whisper language code, or `"auto"` to detect per clip |
 | `save_clips` | bool | `false` | Save dictation audio + text for benchmarking |
+| `remove_fillers` | bool | `true` | Drop "um", "uh", "er" and a parenthetical "you know" |
+| `spoken_punctuation` | bool | `true` | Turn "new line", "comma", "question mark", … into the symbol |
+| `format_lists` | bool | `true` | Turn "One, … Two, …" into a numbered list |
+
+| `ai_edit` | bool | `false` | Polish pasted dictation with Claude |
+| `command_mode` | bool | `false` | Right Option + Right Shift edits the selection by voice |
+| `ai_aws_profile` | string or `null` | `null` | AWS profile used to call Bedrock; `null` uses the default credentials |
+| `ai_aws_region` | string | `"us-east-1"` | Bedrock region |
+| `ai_model` | string | `"us.anthropic.claude-haiku-5-5"` | Bedrock model ID |
+| `styles` | object | `{}` | App bundle id → `neutral`, `formal`, `casual`, `code`, or `off` |
+
+The three cleanup rules run only when `live_typing` is `false`. Two more files
+live beside the config file, both with one `phrase -> replacement` rule per
+line and `#` for comment lines: `dictionary.txt` (corrections) and
+`snippets.txt` (trigger phrase to longer text; `\n` is a line break).
 
 The vocabulary lives beside the config file, in
 `~/.config/codewithvoice/vocabulary.txt`: one term per line, `#` starts a
@@ -92,6 +111,7 @@ appears while you dictate and hides itself afterwards.
 | Three pulsing dots | Transcribing after you release the key |
 | `✓` | Text was typed or pasted |
 | `No speech detected` | The recording was empty or silent |
+| Yellow pill | The text was typed, but with the rule-based cleanup because Claude could not be reached |
 | Red pill with `⚠ <title>` | An error, for 5 seconds. The reason stays in the `Status:` menu item |
 
 The pill never takes keyboard focus and clicks pass through it. It shows on
@@ -218,6 +238,12 @@ All app code lives in `src/voicebar/`:
 | `diagnostics.py` | the `Copy diagnostics` report |
 | `logutil.py` | timestamps on every log line |
 | `vocabulary.py` | the vocabulary file and the whisper prompt built from it |
+| `pipeline.py` | runs the cleanup stages in order; a failing stage is skipped |
+| `ai_edit.py` | AI edit and Command Mode: prompts, per-app styles, output checks |
+| `llm.py` | Claude Haiku on Amazon Bedrock (Anthropic SDK); every failure is an `LLMError` |
+| `context.py` | bundle id of the frontmost app |
+| `cleanup.py` | the cleanup rules: fillers, spoken punctuation, numbered lists |
+| `replacements.py` | `dictionary.txt` and `snippets.txt`: parsing, matching, caching |
 | `clips.py` | opt-in saving of dictation clips for benchmarking |
 | `overlay.py` | the Flow Bar: floating pill with mic waveform, live preview, and status |
 | `hotkeys.py` | `pynput` listeners: Right Option PTT, ⌃⌥S |

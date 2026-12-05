@@ -1,6 +1,6 @@
 [project]
 name = "codewithvoice"
-version = "0.5.1"
+version = "0.7.1"
 description = "Local, accurate voice dictation for macOS — Whisper ASR + Kokoro TTS in a single menu-bar app"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -17,6 +17,7 @@ dependencies = [
     "pyobjc-framework-cocoa>=12",
     "pyobjc-framework-quartz>=12",
     "pyobjc-framework-servicemanagement>=12",
+    "anthropic[bedrock]>=2.17.0",
 ]
 
 [project.scripts]

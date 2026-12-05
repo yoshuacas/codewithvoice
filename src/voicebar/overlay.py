@@ -68,6 +68,7 @@ LEVEL_DECAY = 0.82
 
 DONE_SECONDS = 0.7
 MESSAGE_SECONDS = 1.4
+NOTICE_SECONDS = 3.0
 ERROR_SECONDS = 5.0
 
 
@@ -111,7 +112,7 @@ class _PillView(NSView):
         self = objc.super(_PillView, self).initWithFrame_(frame)  # noqa: PLW0642
         if self is None:
             return None
-        self.mode = "hidden"  # listening | busy | done | message | error
+        self.mode = "hidden"  # listening | busy | done | message | notice | error
         self.levels = [0.0] * BARS
         self.text = ""
         self.phase = 0.0
@@ -121,9 +122,11 @@ class _PillView(NSView):
         return False
 
     def _attrs(self, alpha: float = 1.0):
+        # Dark text on the yellow notice pill, white everywhere else.
+        white = 0.0 if self.mode == "notice" else 1.0
         return {
             NSFontAttributeName: NSFont.systemFontOfSize_(FONT_SIZE),
-            NSForegroundColorAttributeName: NSColor.colorWithWhite_alpha_(1.0, alpha),
+            NSForegroundColorAttributeName: NSColor.colorWithWhite_alpha_(white, alpha),
         }
 
     def text_width(self, text: str, alpha: float = 1.0) -> float:
@@ -157,6 +160,8 @@ class _PillView(NSView):
         )
         if self.mode == "error":
             NSColor.colorWithCalibratedRed_green_blue_alpha_(0.72, 0.12, 0.12, 0.96).setFill()
+        elif self.mode == "notice":
+            NSColor.colorWithCalibratedRed_green_blue_alpha_(0.98, 0.80, 0.18, 0.97).setFill()
         else:
             NSColor.colorWithCalibratedWhite_alpha_(0.08, 0.90).setFill()
         pill.fill()
@@ -190,7 +195,7 @@ class _PillView(NSView):
                 ).fill()
             if self.text:
                 self._draw_text(self.text, x + 3 * 11.0 + 6.0, alpha=0.75)
-        else:  # done | message | error: text only
+        else:  # done | message | notice | error: text only
             self._draw_text(self.text, x)
 
 
@@ -224,6 +229,10 @@ class Overlay:
 
     def show_message(self, text: str, seconds: float = MESSAGE_SECONDS) -> None:
         self._post(self._set, "message", text, None, seconds)
+
+    def show_notice(self, text: str, seconds: float = NOTICE_SECONDS) -> None:
+        """Yellow pill: it worked, but in a reduced way worth knowing about."""
+        self._post(self._set, "notice", text, None, seconds)
 
     def show_error(self, text: str, seconds: float = ERROR_SECONDS) -> None:
         self._post(self._set, "error", f"⚠ {text}", None, seconds)

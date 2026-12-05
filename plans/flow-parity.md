@@ -128,6 +128,14 @@ whispered speech.
 
 ## Phase 3: cleanup without an LLM (about 1 week)
 
+**Status 2026-12-04: built and installed as 0.6.0.** Done: `pipeline.py`
+stage runner, filler removal, spoken punctuation, numbered lists, dictionary
+and snippets files with menu items, dictionary spellings fed to whisper as
+hints. Agreed with David: cleanup runs only with Live typing off (preview in
+the Flow Bar, cleaned text pasted on release); live-typed words stay raw.
+Not done: "Add last correction…" menu item (the dictionary is edited as a
+file). Needs David's hands-on test with Live typing off.
+
 Deterministic, instant, always on (each rule can be toggled):
 
 - Filler removal: um, uh, er, "you know", and similar (careful with
@@ -142,6 +150,14 @@ Deterministic, instant, always on (each rule can be toggled):
   numbered list when the utterance clearly enumerates.
 
 ## Phase 4: AI auto-edit and Command Mode (about 2 weeks)
+
+**Status 2026-12-05: built and installed as 0.7.0.** Decision D1: Claude Haiku
+5.5 on Amazon Bedrock through David's own AWS profile (no API key; text goes
+to his AWS account). Done: AI edit with rule-based fallback, per-app styles
+(`styles` in config; no editing UI until Phase 6), Command Mode on Right
+Option + Right Shift, both opt-in under an `AI` menu. Measured ~0.6 s per
+edit. Needs David's hands-on test; the app itself has not been exercised
+with a real dictation through AI edit or Command Mode.
 
 LLM backend is a pluggable interface; the choice is decision D1 below.
 

@@ -128,11 +128,13 @@ class HotkeyManager:
         on_ptt_up: Callable[[], None],
         on_speak: Callable[[], None],
         on_ptt_cancel: Callable[[str], None] | None = None,
+        on_ptt_command: Callable[[], None] | None = None,
     ) -> None:
         self._on_ptt_down = on_ptt_down
         self._on_ptt_up = on_ptt_up
         self._on_speak = on_speak
         self._on_ptt_cancel = on_ptt_cancel
+        self._on_ptt_command = on_ptt_command
         self._ptt_active = False
         self._ptt_pressed_at = 0.0
         self._ptt_cancelled = False
@@ -153,7 +155,18 @@ class HotkeyManager:
                 except Exception as e:  # noqa: BLE001
                     print(f"[hotkeys] on_ptt_down error: {e}", flush=True)
             return
-        if not self._ptt_active or self._ptt_cancelled or self._on_ptt_cancel is None:
+        if not self._ptt_active or self._ptt_cancelled:
+            return
+        if key == keyboard.Key.shift_r and not injected:
+            # Right Shift during the hold: this recording is a Command Mode
+            # instruction for the selected text, not dictation.
+            if self._on_ptt_command is not None:
+                try:
+                    self._on_ptt_command()
+                except Exception as e:  # noqa: BLE001
+                    print(f"[hotkeys] on_ptt_command error: {e}", flush=True)
+            return
+        if self._on_ptt_cancel is None:
             return
         reason = cancel_reason(key, time.monotonic() - self._ptt_pressed_at, injected)
         if reason is not None:

@@ -42,6 +42,8 @@ nav:
       - Fix hotkeys that do nothing: guide/fix-permissions.md
       - Tune or disable live typing: guide/live-typing.md
       - Improve transcription accuracy: guide/improve-accuracy.md
+      - Clean up dictated text: guide/clean-up-dictation.md
+      - AI edit and Command Mode: guide/ai-edit.md
       - Record an interview to a transcript: guide/record-interviews.md
       - Change the speaking voice: guide/change-voice.md
       - Spoken summaries from Claude Code: guide/claude-code-voice.md
