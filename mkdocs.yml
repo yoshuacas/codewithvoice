@@ -40,6 +40,7 @@ nav:
   - Guides:
       - Overview: guide/index.md
       - Fix hotkeys that do nothing: guide/fix-permissions.md
+      - Dictate hands-free: guide/dictate-hands-free.md
       - Tune or disable live typing: guide/live-typing.md
       - Improve transcription accuracy: guide/improve-accuracy.md
       - Clean up dictated text: guide/clean-up-dictation.md

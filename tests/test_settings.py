@@ -171,3 +171,27 @@ def test_history_requests(api):
 def test_unknown_request_and_handler_errors_become_replies(api):
     assert "Unknown request" in ask(api, "launch_missiles")["error"]
     assert ask(api, "history_delete", id="not a number")["error"]
+
+
+# ---------- Phase 5 settings ----------
+
+
+def test_dictation_key_hands_free_and_ducking_settings(monkeypatch):
+    from voicebar import hotkeys
+
+    a = make_app(monkeypatch)
+    resets = []
+    a._hotkeys = type("H", (), {"hands_free": True, "reset_ptt": lambda self: resets.append(1)})()
+    a._unreliable_key_sources = {"hid-flag"}
+    a._ducker = type("D", (), {"restore": lambda self, wait=0.0: resets.append("restore")})()
+    try:
+        assert a.apply_setting("ptt_key", "cmd_r") is None
+        assert hotkeys.ptt_key().name == "cmd_r"
+        assert resets == [1] and a._unreliable_key_sources == set()
+        assert "Unknown dictation key" in a.apply_setting("ptt_key", "space")
+        assert a.apply_setting("hands_free", False) is None
+        assert a._hotkeys.hands_free is False
+        assert a.apply_setting("duck_audio", False) is None
+        assert resets[-1] == "restore"
+    finally:
+        hotkeys.set_ptt_key("alt_r")

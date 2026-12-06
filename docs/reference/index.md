@@ -5,11 +5,17 @@
 | Hotkey | Action |
 |---|---|
 | **Right Option** (hold) | Push-to-talk. Records for as long as it is held (no time limit). With live typing on, confirmed words are typed during the hold; the remainder is typed on release. With live typing off, the full transcript is pasted on release. |
+| **Right Option** (double-tap) | Hands-free: recording continues with the key up; tap once more to finish. Stops by itself after 10 minutes. Can be turned off. See [Dictate hands-free](../guide/dictate-hands-free.md) |
 | **Right Shift** (while holding Right Option) | Command Mode, when enabled: the recording becomes an instruction applied to the selected text. See [AI edit and Command Mode](../guide/ai-edit.md) |
 | **Esc** (while holding Right Option) | Cancels the recording. Nothing more is typed; the Flow Bar shows `Cancelled`. Words live typing already typed stay |
+| **⌃⌥V** | Paste the last dictation again (for when it went to the wrong place). After a relaunch it uses the newest history entry |
 | **⌃⌥S** | Speak the current selection through Kokoro. With no selection, re-speaks the last injected dictation. |
 
-Right Option is also an ordinary modifier key, so the app tells dictation
+Right Option is the default dictation key; **Settings… → Dictation** offers
+Right Command, Right Control, and F13–F15 instead, and everything in the table
+follows the key you choose.
+
+The dictation key is usually also an ordinary modifier key, so the app tells dictation
 apart from other uses:
 
 - **Shortcuts.** If you press another key within 1 second of pressing Right
@@ -62,8 +68,8 @@ immediately and is saved to the [configuration file](#configuration-file).
 
 | Tab | What it holds |
 |---|---|
-| General | Start at login (installed app only), Flow Bar, hide the Flow Bar from screen sharing, sounds, speaking voice, mute spoken summaries |
-| Dictation | Microphone, language, speech model, Live typing |
+| General | Start at login (installed app only), Flow Bar, hide the Flow Bar from screen sharing, sounds, lower the volume while dictating, speaking voice, mute spoken summaries |
+| Dictation | Dictation key, hands-free double-tap, microphone, language, speech model, Live typing |
 | Text cleanup | Remove filler words, spoken punctuation, numbered lists. See [Clean up dictated text](../guide/clean-up-dictation.md) |
 | Words | Editors for the vocabulary, the dictionary, and snippets |
 | AI | AI edit, Command Mode, AWS profile / region / model, a connection test, and the style used for each app. See [AI edit and Command Mode](../guide/ai-edit.md) |
@@ -101,6 +107,9 @@ defaults at startup.
 | `asr_model` | string | `"mlx-community/whisper-small-mlx-q4"` | Hugging Face repo of the whisper model |
 | `language` | string | `"en"` | Whisper language code, or `"auto"` to detect per clip |
 | `save_clips` | bool | `false` | Save dictation audio + text for benchmarking |
+| `ptt_key` | string | `"alt_r"` | Dictation key: `alt_r`, `cmd_r`, `ctrl_r`, `f13`, `f14`, `f15` |
+| `hands_free` | bool | `true` | A double-tap of the dictation key starts a hands-free recording |
+| `duck_audio` | bool | `false` | Lower the system volume during a recording, then restore it |
 | `history` | bool | `true` | Keep a local history of dictated text |
 | `history_days` | int | `30` | Delete history entries older than this many days |
 | `remove_fillers` | bool | `true` | Drop "um", "uh", "er" and a parenthetical "you know" |
@@ -267,6 +276,7 @@ All app code lives in `src/voicebar/`:
 | `settings_window.py` | the settings window (WKWebView showing `ui/settings.html`) and its script-message bridge |
 | `settings_api.py` | the requests the settings page can make |
 | `history.py` | local dictation history (SQLite) |
+| `ducking.py` | lowers and restores the system volume around a recording |
 | `permissions.py` | status of the three macOS permissions and links to their panes |
 | `llm.py` | Claude Haiku on Amazon Bedrock (Anthropic SDK); every failure is an `LLMError` |
 | `context.py` | bundle id of the frontmost app |

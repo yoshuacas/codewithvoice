@@ -36,6 +36,12 @@ DEFAULT_CONFIG = {
     "ai_aws_region": "us-east-1",
     "ai_model": "us.anthropic.claude-haiku-5-5",
     "styles": {},
+    # Dictation key (hotkeys.PTT_KEYS), and whether a double-tap of it starts
+    # a hands-free recording that the next tap ends.
+    "ptt_key": "alt_r",
+    "hands_free": True,
+    # Lower the system volume while dictating (ducking.py).
+    "duck_audio": False,
     # Local history of dictated text (history.py) and how long to keep it.
     "history": True,
     "history_days": 30,

@@ -16,6 +16,7 @@ from . import (
     clips,
     context,
     diagnostics,
+    ducking,
     history,
     llm,
     login_item,
@@ -28,15 +29,19 @@ from . import (
 from . import recorder as recorder_mod
 from .engine import asr, tts
 from .hotkeys import (
+    PTT_KEYS,
     HotkeyManager,
     down_sources,
-    right_option_reads,
+    ptt_key,
+    ptt_key_reads,
+    set_ptt_key,
 )
 from .inject import inject_text, type_text
 from .interview import InterviewSession
 from .overlay import Overlay
 from .playback import play_async
 from .recorder import Recorder
+from .selection import _wait_modifiers_released as wait_modifiers_released
 from .selection import grab_selection
 from .settings_window import SettingsWindow
 from .speech_clean import clean_for_speech
@@ -89,7 +94,8 @@ HEALTH_INTERVAL = 5.0
 STUCK_STARTING_SECONDS = 30.0
 STUCK_FINISHING_SECONDS = 180.0
 # With no readable key state the watchdog can't arm, so a missed key-up would
-# record forever. Cap that case only; what was captured is still transcribed.
+# record forever; a hands-free recording has no key to watch at all. Cap
+# those cases; what was captured is still transcribed.
 UNWATCHED_RECORDING_MAX_SECONDS = 600.0
 
 MIC_DEFAULT_LABEL = "System default"
@@ -149,7 +155,7 @@ _BOOL_SETTINGS = frozenset(
     {
         "live_typing", "mute_summaries", "overlay", "overlay_hidden_from_capture",
         "sounds", "remove_fillers", "spoken_punctuation", "format_lists",
-        "save_clips", "ai_edit", "command_mode", "history",
+        "save_clips", "ai_edit", "command_mode", "history", "hands_free", "duck_audio",
     }
 )
 
@@ -160,6 +166,8 @@ def validate_setting(key: str, value) -> str | None:
         return None if isinstance(value, bool) else f"{key} must be true or false."
     if key == "voice":
         return None if value in VOICES else "Unknown voice."
+    if key == "ptt_key":
+        return None if value in PTT_KEYS else "Unknown dictation key."
     if key == "asr_model":
         return None if value in asr.MODELS.values() else "Unknown speech model."
     if key == "language":
@@ -243,6 +251,15 @@ class VoiceBarApp(rumps.App):
         # whether live typing has put words in the app during this hold.
         self._ptt_command = False
         self._typed_any = False
+        # Hands-free: the recording continues with the key up until the next
+        # tap (hotkeys double-tap). No key is held, so the watchdog stands
+        # down and the health check's time cap applies.
+        self._ptt_latched = False
+        # A press that arrived while the previous recording was still being
+        # finished or discarded (the second tap of a double-tap usually
+        # does); it starts as soon as the state machine is idle again.
+        self._ptt_press_pending = False
+        self._ducker = ducking.Ducker()
         self._ptt_lock = threading.Lock()
         # Each press gets a generation number so a watchdog from an earlier
         # press can't stop a later one. _ptt_key_source is the key-state
@@ -272,13 +289,17 @@ class VoiceBarApp(rumps.App):
         self._interview: InterviewSession | None = None
         self._engines_ready = False
         self._load_seconds = 0.0
+        set_ptt_key(str(self.config.get("ptt_key") or "alt_r"))
         self._hotkeys = HotkeyManager(
             on_ptt_down=self._on_ptt_down,
             on_ptt_up=self._on_ptt_up,
             on_speak=self._on_speak,
             on_ptt_cancel=self._on_ptt_cancel,
             on_ptt_command=self._on_ptt_command,
+            on_ptt_latch=self._on_ptt_latch,
+            on_paste_last=self._on_paste_last,
         )
+        self._hotkeys.hands_free = bool(self.config.get("hands_free", True))
         self._spool = SpoolWatcher(on_text=self._on_spool_text)
         self._settings = SettingsWindow(self)
         self._build_menu()
@@ -452,6 +473,16 @@ class VoiceBarApp(rumps.App):
             print(f"[devices] input device set to {value or 'system default'}", flush=True)
         elif key == "language":
             asr.LANGUAGE = None if value == "auto" else value  # read at the next pass
+        elif key == "ptt_key":
+            set_ptt_key(value)
+            self._hotkeys.reset_ptt()
+            # What was learned about key-state sources was for the old key.
+            self._unreliable_key_sources.clear()
+            print(f"[hotkeys] dictation key set to {ptt_key().label}", flush=True)
+        elif key == "hands_free":
+            self._hotkeys.hands_free = value
+        elif key == "duck_audio" and not value:
+            self._ducker.restore()
         elif key == "overlay":
             self.overlay.set_enabled(value)
         elif key in ("ai_edit", "command_mode"):
@@ -483,6 +514,7 @@ class VoiceBarApp(rumps.App):
                 ],
                 "styles": [*ai_edit.STYLES, ai_edit.STYLE_OFF],
                 "mics": list(dict.fromkeys(recorder_mod.list_input_devices())),
+                "ptt_keys": [{"label": k.label, "value": k.name} for k in PTT_KEYS.values()],
             },
             "default_styles": ai_edit.DEFAULT_APP_STYLES,
             "paths": {
@@ -633,6 +665,7 @@ class VoiceBarApp(rumps.App):
             self._interview = None
         self._hotkeys.stop()
         self._spool.stop()
+        self._ducker.restore(wait=1.5)  # never quit with the volume turned down
         rumps.quit_application()
 
     # ---------- main-thread title helpers ----------
@@ -709,7 +742,7 @@ class VoiceBarApp(rumps.App):
         self._ptt_state = state
         self._ptt_state_since = time.monotonic()
 
-    def _on_ptt_down(self) -> None:
+    def _on_ptt_down(self, from_pending: bool = False) -> None:
         # Runs on pynput's event-tap thread: flip state and spawn a thread,
         # nothing else. Opening the mic can block — Pa_OpenStream takes the
         # CoreAudio HAL mutex, which an abandoned stream close may hold
@@ -721,7 +754,11 @@ class VoiceBarApp(rumps.App):
         if self._interview is not None:
             return  # interview owns the mic; ignore PTT until it stops
         with self._ptt_lock:
+            if not from_pending:
+                self._ptt_latched = False  # a latch belongs to the press it follows
             if self._ptt_state != "idle":
+                # Still finishing the previous recording: start when it's done.
+                self._ptt_press_pending = True
                 return
             self._set_ptt_state("starting")
             self._ptt_release_pending = False
@@ -737,7 +774,9 @@ class VoiceBarApp(rumps.App):
             self.recorder.start()
         except Exception as e:  # noqa: BLE001
             with self._ptt_lock:
+                self._ptt_press_pending = False  # don't retry into the same error
                 self._set_ptt_state("idle")
+            self._hotkeys.reset_ptt()
             if self.recorder.wedged:
                 self._recover_wedged_mic()
                 return
@@ -759,8 +798,10 @@ class VoiceBarApp(rumps.App):
         # Which key-state source can see Right Option held right now? Read
         # here, not in the tap callback: the mic open gave the state time to
         # settle, and a quick tap is handled by _ptt_release_pending below.
-        reads = right_option_reads()
+        reads = ptt_key_reads()
         sources = down_sources(reads, exclude=self._unreliable_key_sources)
+        if self.config.get("duck_audio", False):
+            self._ducker.duck()
         streamer = None
         live = self.config.get("live_typing", True)
         if live or self.overlay.enabled:
@@ -792,7 +833,10 @@ class VoiceBarApp(rumps.App):
                 finish_now = True
             else:
                 self._set_ptt_state("recording")
+                if self._ptt_latched:
+                    sources = []  # hands-free: no key is held, nothing to watch
                 self._ptt_key_source = ",".join(sources) or None
+                latched = self._ptt_latched
                 self._streamer = streamer
                 if streamer is not None:
                     streamer.start()  # just spawns a thread; safe under the lock
@@ -803,7 +847,7 @@ class VoiceBarApp(rumps.App):
                 threading.Thread(
                     target=self._ptt_watchdog, args=(gen, sources), daemon=True
                 ).start()
-            else:
+            elif not latched:
                 print(
                     "[ptt] key state unreadable; recording relies on the "
                     f"key-up event alone (reads: {reads})",
@@ -816,6 +860,8 @@ class VoiceBarApp(rumps.App):
             return
         self._set_title(ICON_REC)
         self.overlay.show_listening(lambda: self.recorder.level)
+        if latched:
+            self.overlay.set_preview(f"Hands-free: tap {ptt_key().label} to stop")
 
     def _prewarm_asr(self, idle: float) -> None:
         t0 = time.time()
@@ -854,10 +900,12 @@ class VoiceBarApp(rumps.App):
             with self._ptt_lock:
                 if self._ptt_gen != gen or self._ptt_state != "recording":
                     return  # released normally (or a newer press owns it)
+                if self._ptt_latched:
+                    return  # became hands-free: the key is meant to be up
             if self._typing_active:
                 up_polls = 0
                 continue
-            reads = right_option_reads()
+            reads = ptt_key_reads()
             if self._typing_seq != seen_seq:
                 seen_seq = self._typing_seq
                 up_polls = 0
@@ -1036,6 +1084,9 @@ class VoiceBarApp(rumps.App):
         # else (see _on_ptt_up). `reason` is "esc" or "shortcut"
         # (hotkeys.cancel_reason).
         with self._ptt_lock:
+            if self._ptt_press_pending:
+                self._ptt_press_pending = False  # cancelled before it began
+                return
             if self._ptt_state == "starting":
                 self._ptt_cancel_pending = True  # _begin_ptt discards
                 return
@@ -1050,6 +1101,7 @@ class VoiceBarApp(rumps.App):
 
     def _discard_ptt(self, streamer: StreamingTranscriber | None, message: str | None) -> None:
         """End a recording without transcribing it (state is "finishing")."""
+        self._ducker.restore()
         try:
             if streamer:
                 streamer.stop()
@@ -1064,10 +1116,51 @@ class VoiceBarApp(rumps.App):
             else:
                 self.overlay.hide()
         finally:
-            with self._ptt_lock:
-                self._set_ptt_state("idle")
+            self._go_idle()
             if self.recorder.wedged:
                 self._recover_wedged_mic()
+
+    def _go_idle(self) -> None:
+        """Return the PTT state machine to idle, then start the press that
+        arrived while it was busy, if there is one."""
+        with self._ptt_lock:
+            self._set_ptt_state("idle")
+            pending, self._ptt_press_pending = self._ptt_press_pending, False
+        if pending:
+            self._on_ptt_down(from_pending=True)
+
+    def _on_ptt_latch(self) -> None:
+        # Runs on pynput's event-tap thread: set flags, nothing else. The
+        # second tap of a double-tap was released: keep recording hands-free.
+        with self._ptt_lock:
+            self._ptt_latched = True
+            self._ptt_key_source = None  # nothing held: the time cap applies
+            recording = self._ptt_state == "recording"
+        if recording:
+            self.overlay.set_preview(f"Hands-free: tap {ptt_key().label} to stop")
+
+    def _on_paste_last(self) -> None:
+        # Runs on pynput's event-tap thread: spawn and return.
+        threading.Thread(target=self._paste_last, daemon=True).start()
+
+    def _paste_last(self) -> None:
+        """⌃⌥V: paste the most recent dictation again (wrong field, lost
+        focus). Falls back to the newest history entry after a relaunch."""
+        text = Runtime.last_injected
+        if not text and self.config.get("history", True):
+            try:
+                rows = history.search(limit=1)
+                text = rows[0]["final"] if rows else None
+            except Exception as e:  # noqa: BLE001
+                print(f"[history] read failed: {e}", flush=True)
+        if not text:
+            self.overlay.show_message("Nothing to paste yet", seconds=2.0)
+            return
+        wait_modifiers_released()  # ⌃⌥ still held would turn ⌘V into ⌃⌥⌘V
+        if inject_text(text):
+            self.overlay.show_done()
+        else:
+            self._warn("Paste blocked", "Likely a secure field. Text left on clipboard.")
 
     def _on_ptt_up(self) -> None:
         # Runs on pynput's event-tap thread: do nothing slow here. Stopping
@@ -1075,6 +1168,9 @@ class VoiceBarApp(rumps.App):
         # STOP_TIMEOUT_SECONDS), and a blocked tap callback freezes every
         # hotkey until it returns.
         with self._ptt_lock:
+            if self._ptt_press_pending:
+                self._ptt_press_pending = False  # released before it began
+                return
             if self._ptt_state == "starting":
                 # Mic still opening: let _begin_ptt run the finish path.
                 self._ptt_release_pending = True
@@ -1089,6 +1185,7 @@ class VoiceBarApp(rumps.App):
 
     def _finish_ptt(self, streamer: StreamingTranscriber | None) -> None:
         self._play_cue(SOUND_STOP)
+        self._ducker.restore()
         try:
             try:
                 wav = self.recorder.stop()
@@ -1110,9 +1207,8 @@ class VoiceBarApp(rumps.App):
 
             self._asr_and_inject(wav, clipped, streamer)
         finally:
-            with self._ptt_lock:
-                self._set_ptt_state("idle")
             self.overlay.settle()
+            self._go_idle()
             if self.recorder.wedged:
                 self._recover_wedged_mic()
 

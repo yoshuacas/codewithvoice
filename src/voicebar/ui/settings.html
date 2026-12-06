@@ -108,6 +108,7 @@
       <div class="row"><div class="label">Flow Bar<small>The floating pill that shows the mic level, your words, and status.</small></div><label class="sw"><input type="checkbox" data-key="overlay"><span></span></label></div>
       <div class="row"><div class="label">Hide the Flow Bar from screen sharing<small>Takes effect after you relaunch the app.</small></div><label class="sw"><input type="checkbox" data-key="overlay_hidden_from_capture"><span></span></label></div>
       <div class="row"><div class="label">Sounds<small>A short cue when recording starts and stops.</small></div><label class="sw"><input type="checkbox" data-key="sounds"><span></span></label></div>
+      <div class="row"><div class="label">Lower the volume while dictating<small>Turns the system volume down during a recording so music is not transcribed, then puts it back.</small></div><label class="sw"><input type="checkbox" data-key="duck_audio"><span></span></label></div>
     </div>
     <h2>Speaking</h2>
     <div class="card">
@@ -117,7 +118,12 @@
   </section>
 
   <section id="dictation">
-    <h1>Dictation</h1><p class="lead">Hold Right Option to dictate. Press Esc while holding it to cancel.</p>
+    <h1>Dictation</h1><p class="lead">Hold the dictation key and speak. Press Esc to cancel. Press ⌃⌥V to paste your last dictation again.</p>
+    <div class="card">
+      <div class="row"><div class="label">Dictation key<small>Hold it to dictate.</small></div><select data-key="ptt_key" data-options="ptt_keys"></select></div>
+      <div class="row"><div class="label">Hands-free with a double-tap<small>Tap the dictation key twice to start, speak with your hands free, and tap once to finish. Stops by itself after 10 minutes.</small></div><label class="sw"><input type="checkbox" data-key="hands_free"><span></span></label></div>
+    </div>
+    <h2>Input</h2>
     <div class="card">
       <div class="row"><div class="label">Microphone</div><select data-key="input_device" id="mic"></select></div>
       <div class="row"><div class="label">Language<small>A fixed language is more reliable than auto-detect on short clips.</small></div><select data-key="language" data-options="languages"></select></div>
@@ -160,7 +166,7 @@
     <div class="banner" id="banner-ai"></div>
     <div class="card">
       <div class="row"><div class="label">AI edit<small>Removes fillers and false starts, applies corrections you make mid-sentence, and matches the tone to the app. Needs Live typing off.</small></div><label class="sw"><input type="checkbox" data-key="ai_edit"><span></span></label></div>
-      <div class="row"><div class="label">Command Mode<small>Select text, hold Right Option, press Right Shift, and say what to do with it.</small></div><label class="sw"><input type="checkbox" data-key="command_mode"><span></span></label></div>
+      <div class="row"><div class="label">Command Mode<small>Select text, hold the dictation key, press Right Shift, and say what to do with it.</small></div><label class="sw"><input type="checkbox" data-key="command_mode"><span></span></label></div>
     </div>
     <h2>Connection</h2>
     <div class="card">
@@ -408,7 +414,7 @@ $("#hist-clear").addEventListener("click", async () => {
 
 // ---- Permissions
 const PERMS = [["microphone", "Microphone", "To hear you."],
-               ["input_monitoring", "Input Monitoring", "To notice when you hold Right Option."],
+               ["input_monitoring", "Input Monitoring", "To notice when you hold the dictation key."],
                ["accessibility", "Accessibility", "To type and paste the text into other apps."]];
 const PERM_TEXT = {granted: "Allowed", denied: "Not allowed", not_determined: "Not asked yet", unknown: "Unknown"};
 function renderPermissions() {

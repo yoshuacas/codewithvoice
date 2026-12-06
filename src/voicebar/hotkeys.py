@@ -1,15 +1,23 @@
 from __future__ import annotations
 
 import time
+from dataclasses import dataclass
 from typing import Callable
 
 from pynput import keyboard
 
-# Right Option is also an ordinary modifier: Option+arrow moves by word,
-# Option+E types an accent. A real key pressed this soon after Right Option
+# The dictation key is usually also an ordinary modifier: Option+arrow moves
+# by word, Option+E types an accent. A real key pressed this soon after it
 # went down means it's being used as a modifier, not to dictate, so the
 # recording is cancelled instead of transcribing key clicks into the text.
 SHORTCUT_WINDOW_SECONDS = 1.0
+
+# Hands-free: two quick taps of the dictation key start a recording that
+# continues with the key up; the next tap ends it. A "tap" is a press shorter
+# than TAP_MAX_SECONDS with no other key pressed during it, and the second
+# press must start within DOUBLE_TAP_GAP_SECONDS of the first tap's release.
+TAP_MAX_SECONDS = 0.35
+DOUBLE_TAP_GAP_SECONDS = 0.45
 
 _MODIFIERS = frozenset(
     getattr(keyboard.Key, name)
@@ -32,55 +40,91 @@ def cancel_reason(key, held_seconds: float, injected: bool) -> str | None:
         return "shortcut"
     return None
 
-# macOS virtual keycode for Right Option (kVK_RightOption).
-RIGHT_OPTION_KEYCODE = 61
+@dataclass(frozen=True)
+class KeySpec:
+    """A key that can be the dictation (push-to-talk) key."""
+
+    name: str  # config value
+    label: str  # shown in settings
+    key: object  # pynput key
+    keycode: int  # macOS virtual keycode
+    device_mask: int  # device-dependent modifier bit for this exact key; 0 = not a modifier
+    generic_mask: int  # device-independent modifier bit (either side); 0 = not a modifier
 
 
-# Device-dependent modifier bit for Right Option (NX_DEVICERALTKEYMASK) and
-# the device-independent "some Option key" bit (kCGEventFlagMaskAlternate).
-_RIGHT_ALT_DEVICE_MASK = 0x40
-_ALT_MASK = 0x80000
+# Right-hand modifiers and the function keys external keyboards have. Fn/Globe
+# is not offered: it does not reach the event tap as a key.
+PTT_KEYS: dict[str, KeySpec] = {
+    spec.name: spec
+    for spec in (
+        KeySpec("alt_r", "Right Option", keyboard.Key.alt_r, 61, 0x40, 0x80000),
+        KeySpec("cmd_r", "Right Command", keyboard.Key.cmd_r, 54, 0x10, 0x100000),
+        KeySpec("ctrl_r", "Right Control", keyboard.Key.ctrl_r, 62, 0x2000, 0x40000),
+        KeySpec("f13", "F13", keyboard.Key.f13, 105, 0, 0),
+        KeySpec("f14", "F14", keyboard.Key.f14, 107, 0, 0),
+        KeySpec("f15", "F15", keyboard.Key.f15, 113, 0, 0),
+    )
+}
+DEFAULT_PTT_KEY = "alt_r"
+_spec = PTT_KEYS[DEFAULT_PTT_KEY]
 
-# Ways to read whether Right Option is physically held, most specific first.
-# No single one is reliable everywhere: the HID key state read "up" on every
-# press on David's Mac (2026-12-03 log: `key state unreadable` each time),
-# and a key delivered by remapping software or a programmable keyboard only
-# shows up in the session state. The watchdog watches every source that
-# agreed the key was down at press time (see down_sources) and stops a
-# recording only when all of them read "up".
+
+def ptt_key() -> KeySpec:
+    return _spec
+
+
+def set_ptt_key(name: str) -> None:
+    """Choose the dictation key. Unknown names fall back to Right Option."""
+    global _spec
+    _spec = PTT_KEYS.get(name, PTT_KEYS[DEFAULT_PTT_KEY])
+
+
+# Ways to read whether the dictation key is physically held, most specific
+# first. No single one is reliable everywhere: for Right Option the HID key
+# state read "up" on every press on David's Mac (2026-12-03 log: `key state
+# unreadable` each time), and a key delivered by remapping software or a
+# programmable keyboard only shows up in the session state. The watchdog
+# watches every source that agreed the key was down at press time (see
+# down_sources) and stops a recording only when all of them read "up".
 #
 # Our own synthesized typing can flip a source to "up" while the key is still
-# held: the events live typing posts carry no Option modifier, which
-# overwrites the modifier-flag state (observed 2026-12-04: every dictation
-# was cut off within a second of the first typed words). The watchdog
-# therefore re-checks its sources after each typing burst and drops the ones
-# that changed (app.py:_ptt_watchdog).
-KEY_SOURCES = ("hid-key", "session-key", "hid-flag", "session-flag", "session-alt")
+# held: the events live typing posts carry no modifier, which overwrites the
+# modifier-flag state (observed 2026-12-04: every dictation was cut off
+# within a second of the first typed words). The watchdog therefore re-checks
+# its sources after each typing burst and drops the ones that changed
+# (app.py:_ptt_watchdog).
+#
+# "*-flag" is the modifier bit of this exact key, "session-mod" the bit shared
+# by both sides (either Option key). Flag sources read None for keys that are
+# not modifiers (F13).
+KEY_SOURCES = ("hid-key", "session-key", "hid-flag", "session-flag", "session-mod")
 
 
 def _read_source(source: str) -> bool | None:
+    spec = _spec
     try:
         import Quartz
 
         hid = Quartz.kCGEventSourceStateHIDSystemState
         session = Quartz.kCGEventSourceStateCombinedSessionState
         if source == "hid-key":
-            return bool(Quartz.CGEventSourceKeyState(hid, RIGHT_OPTION_KEYCODE))
+            return bool(Quartz.CGEventSourceKeyState(hid, spec.keycode))
         if source == "session-key":
-            return bool(Quartz.CGEventSourceKeyState(session, RIGHT_OPTION_KEYCODE))
-        if source == "hid-flag":
-            return bool(Quartz.CGEventSourceFlagsState(hid) & _RIGHT_ALT_DEVICE_MASK)
-        if source == "session-flag":
-            return bool(Quartz.CGEventSourceFlagsState(session) & _RIGHT_ALT_DEVICE_MASK)
-        if source == "session-alt":
-            return bool(Quartz.CGEventSourceFlagsState(session) & _ALT_MASK)
+            return bool(Quartz.CGEventSourceKeyState(session, spec.keycode))
+        if source == "hid-flag" and spec.device_mask:
+            return bool(Quartz.CGEventSourceFlagsState(hid) & spec.device_mask)
+        if source == "session-flag" and spec.device_mask:
+            return bool(Quartz.CGEventSourceFlagsState(session) & spec.device_mask)
+        if source == "session-mod" and spec.generic_mask:
+            return bool(Quartz.CGEventSourceFlagsState(session) & spec.generic_mask)
     except Exception:  # noqa: BLE001
         return None
     return None
 
 
-def right_option_reads() -> dict[str, bool | None]:
-    """Every source's current reading (True = down, None = unreadable)."""
+def ptt_key_reads() -> dict[str, bool | None]:
+    """Every source's current reading for the dictation key (True = down,
+    None = unreadable)."""
     return {source: _read_source(source) for source in KEY_SOURCES}
 
 
@@ -90,12 +134,6 @@ def down_sources(
     """Sources that read "down", most specific first — call while the key is
     known to be held. Empty if no source can see the key (watchdog can't arm)."""
     return [s for s in KEY_SOURCES if reads.get(s) is True and s not in exclude]
-
-
-def right_option_down(source: str = "hid-key") -> bool | None:
-    """State of Right Option according to `source`, independent of the event
-    tap. None if it can't be read. A cheap, non-blocking call."""
-    return _read_source(source)
 
 
 def _warm_ax_trust() -> None:
@@ -118,8 +156,10 @@ def _warm_ax_trust() -> None:
 
 class HotkeyManager:
     """Two listeners running in background threads:
-    1. PTT listener for Right Option (alt_r)
-    2. GlobalHotKeys for Ctrl+Alt+S (speak)
+    1. The dictation key (hold to talk; double-tap for hands-free)
+    2. Global hotkeys: ⌃⌥S (speak), ⌃⌥V (paste the last dictation)
+
+    Every callback runs on pynput's event-tap thread and must return at once.
     """
 
     def __init__(
@@ -129,83 +169,121 @@ class HotkeyManager:
         on_speak: Callable[[], None],
         on_ptt_cancel: Callable[[str], None] | None = None,
         on_ptt_command: Callable[[], None] | None = None,
+        on_ptt_latch: Callable[[], None] | None = None,
+        on_paste_last: Callable[[], None] | None = None,
     ) -> None:
         self._on_ptt_down = on_ptt_down
         self._on_ptt_up = on_ptt_up
         self._on_speak = on_speak
         self._on_ptt_cancel = on_ptt_cancel
         self._on_ptt_command = on_ptt_command
-        self._ptt_active = False
+        self._on_ptt_latch = on_ptt_latch
+        self._on_paste_last = on_paste_last
+        # Whether a double-tap starts a hands-free recording (config).
+        self.hands_free = True
+        self._ptt_active = False  # a recording belongs to the key right now
         self._ptt_pressed_at = 0.0
         self._ptt_cancelled = False
+        self._last_tap_at = 0.0  # release time of the last clean tap
+        self._second_tap = False  # this press came right after a tap
+        self._latched = False  # hands-free recording in progress, key up
+        self._swallow_release = False  # the release of the tap that ended it
         self._ptt_listener: keyboard.Listener | None = None
         self._speak_listener: keyboard.GlobalHotKeys | None = None
 
-    def _is_right_option(self, key) -> bool:
-        return key == keyboard.Key.alt_r
+    def _call(self, name: str, fn, *args) -> None:
+        if fn is None:
+            return
+        try:
+            fn(*args)
+        except Exception as e:  # noqa: BLE001
+            print(f"[hotkeys] {name} error: {e}", flush=True)
 
     def _on_press(self, key, injected: bool = False) -> None:
-        if self._is_right_option(key):
-            if not self._ptt_active:
+        now = time.monotonic()
+        if key == _spec.key:
+            if injected:
+                return
+            if self._latched:
+                # The tap that ends a hands-free recording.
+                self._latched = False
+                self._ptt_active = False
+                self._swallow_release = True
+                self._call("on_ptt_up", self._on_ptt_up)
+            elif not self._ptt_active:
                 self._ptt_active = True
-                self._ptt_pressed_at = time.monotonic()
+                self._ptt_pressed_at = now
                 self._ptt_cancelled = False
-                try:
-                    self._on_ptt_down()
-                except Exception as e:  # noqa: BLE001
-                    print(f"[hotkeys] on_ptt_down error: {e}", flush=True)
+                self._second_tap = (
+                    self.hands_free and now - self._last_tap_at <= DOUBLE_TAP_GAP_SECONDS
+                )
+                self._call("on_ptt_down", self._on_ptt_down)
             return
         if not self._ptt_active or self._ptt_cancelled:
             return
         if key == keyboard.Key.shift_r and not injected:
             # Right Shift during the hold: this recording is a Command Mode
             # instruction for the selected text, not dictation.
-            if self._on_ptt_command is not None:
-                try:
-                    self._on_ptt_command()
-                except Exception as e:  # noqa: BLE001
-                    print(f"[hotkeys] on_ptt_command error: {e}", flush=True)
+            self._call("on_ptt_command", self._on_ptt_command)
             return
         if self._on_ptt_cancel is None:
             return
-        reason = cancel_reason(key, time.monotonic() - self._ptt_pressed_at, injected)
+        reason = cancel_reason(key, now - self._ptt_pressed_at, injected)
         if reason is not None:
             self._ptt_cancelled = True  # once per press; key-up then no-ops
-            try:
-                self._on_ptt_cancel(reason)
-            except Exception as e:  # noqa: BLE001
-                print(f"[hotkeys] on_ptt_cancel error: {e}", flush=True)
+            if self._latched:
+                # Nothing is held, so there is no key-up to wait for.
+                self._latched = False
+                self._ptt_active = False
+            self._call("on_ptt_cancel", self._on_ptt_cancel, reason)
 
     def _on_release(self, key, injected: bool = False) -> None:
-        if self._is_right_option(key) and self._ptt_active:
-            self._ptt_active = False
-            try:
-                self._on_ptt_up()
-            except Exception as e:  # noqa: BLE001
-                print(f"[hotkeys] on_ptt_up error: {e}", flush=True)
+        if key != _spec.key or injected:
+            return
+        if self._swallow_release:
+            self._swallow_release = False
+            return
+        if not self._ptt_active or self._latched:
+            return
+        now = time.monotonic()
+        clean_tap = (
+            now - self._ptt_pressed_at <= TAP_MAX_SECONDS and not self._ptt_cancelled
+        )
+        if self._second_tap and clean_tap:
+            # Double-tap: keep recording with the key up until the next tap.
+            self._second_tap = False
+            self._latched = True
+            self._last_tap_at = 0.0
+            self._call("on_ptt_latch", self._on_ptt_latch)
+            return
+        self._ptt_active = False
+        self._second_tap = False
+        self._last_tap_at = now if clean_tap else 0.0
+        self._call("on_ptt_up", self._on_ptt_up)
 
     def reset_ptt(self) -> None:
-        """Forget a press whose key-up event never arrived (see
-        app.py:_ptt_watchdog), so the next press starts a new recording."""
+        """Forget the current press or hands-free recording (a key-up that
+        never arrived, or a recording the app ended itself), so the next
+        press starts a new one."""
         self._ptt_active = False
+        self._latched = False
+        self._swallow_release = False
+        self._second_tap = False
 
     def start(self) -> None:
         _warm_ax_trust()
-        right_option_reads()  # import Quartz now, not lazily on a hot path
+        ptt_key_reads()  # import Quartz now, not lazily on a hot path
         self._ptt_listener = keyboard.Listener(
             on_press=self._on_press, on_release=self._on_release
         )
         self._ptt_listener.start()
         self._speak_listener = keyboard.GlobalHotKeys(
-            {"<ctrl>+<alt>+s": self._safe_speak}
+            {
+                "<ctrl>+<alt>+s": lambda: self._call("on_speak", self._on_speak),
+                "<ctrl>+<alt>+v": lambda: self._call("on_paste_last", self._on_paste_last),
+            }
         )
         self._speak_listener.start()
-
-    def _safe_speak(self) -> None:
-        try:
-            self._on_speak()
-        except Exception as e:  # noqa: BLE001
-            print(f"[hotkeys] on_speak error: {e}", flush=True)
 
     def stop(self) -> None:
         if self._ptt_listener is not None:

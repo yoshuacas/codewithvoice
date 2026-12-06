@@ -180,6 +180,13 @@ LLM backend is a pluggable interface; the choice is decision D1 below.
 
 ## Phase 5: modes and hotkeys (about 1 week)
 
+**Status 2026-12-05: built and installed as 0.9.0.** Done: hands-free by
+double-tap (tap to stop, Esc to cancel, 10-minute cap), ⌃⌥V paste-last,
+configurable dictation key (Right Option/Command/Control, F13–F15), opt-in
+volume ducking, Esc cancel (shipped earlier in 0.5.1). Not done: Fn/Globe as
+a key (it does not reach the event tap), pausing media instead of lowering
+the volume. Needs David's hands-on test of the double-tap timing.
+
 - Hands-free: double-tap Right Option to start, tap again to stop. The
   overlay shows a timer.
 - Esc while recording cancels (nothing is typed).

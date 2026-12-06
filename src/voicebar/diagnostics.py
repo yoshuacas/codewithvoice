@@ -89,7 +89,7 @@ def log_tail(path: Path = LOG_PATH, lines: int = LOG_TAIL_LINES) -> str:
 def build_report(state: dict[str, object], log_path: Path = LOG_PATH) -> str:
     """Plain-text report. `state` is the app's own view (PTT state, title,
     status line, config, …), rendered as-is under "app"."""
-    from .hotkeys import right_option_reads
+    from .hotkeys import ptt_key_reads
 
     sections: list[tuple[str, list[str]]] = [
         (
@@ -107,8 +107,8 @@ def build_report(state: dict[str, object], log_path: Path = LOG_PATH) -> str:
         ("permissions", [f"{k}: {v}" for k, v in _permissions().items()]),
         ("audio", _audio()),
         (
-            "right option key (True = down)",
-            [f"{k}: {v}" for k, v in right_option_reads().items()],
+            "dictation key (True = down)",
+            [f"{k}: {v}" for k, v in ptt_key_reads().items()],
         ),
         (f"log tail ({log_path})", [log_tail(log_path)]),
     ]
