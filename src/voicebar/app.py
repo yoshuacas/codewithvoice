@@ -219,14 +219,14 @@ def _notify(title: str, message: str) -> None:
     take down the calling flow.
     """
     try:
-        rumps.notification("VoiceBar", title, message)
+        rumps.notification("CodeWithVoice", title, message)
     except Exception as e:  # noqa: BLE001
         print(f"[notify] {title}: {message} ({e})", flush=True)
 
 
 class VoiceBarApp(rumps.App):
     def __init__(self) -> None:
-        super().__init__("VoiceBar", title=ICON_BUSY, quit_button=None)
+        super().__init__("CodeWithVoice", title=ICON_BUSY, quit_button=None)
         self.config = load_config()
         asr.MODEL_REPO = str(self.config.get("asr_model") or asr.DEFAULT_MODEL)
         language = self.config.get("language", "en")

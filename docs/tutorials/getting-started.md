@@ -1,123 +1,92 @@
-# Getting started
+# Install and dictate
 
-Take codewithvoice from zero to your first dictated sentence. Takes about
-10 minutes; most of that is the one-time model download.
+In this tutorial you install CodeWithVoice, allow the three permissions it needs, and dictate a sentence into TextEdit. It takes about 10 minutes, and most of that is a one-time download of the two models.
 
-**You'll need:** a Mac with Apple Silicon and macOS 14+.
+You need a Mac with Apple Silicon and macOS 14 or later.
 
 ## 1. Install the app
 
-Download `CodeWithVoice-<version>.dmg` from the
-[latest release](https://github.com/yoshuacas/codewithvoice/releases), open it,
-and drag **CodeWithVoice** to **Applications**.
+=== "Download"
 
-Releases are not yet notarized by Apple, so the first open needs one extra
-step:
+    1. Open the [Releases page](https://github.com/yoshuacas/codewithvoice/releases) and download `CodeWithVoice-<version>.dmg`.
+    2. Open the file and drag **CodeWithVoice** to **Applications**.
 
-- **macOS 15 (Sequoia):** double-click the app (macOS blocks it), then go to
-  **System Settings → Privacy & Security**, scroll down, and click
-  **Open Anyway**.
-- **macOS 14 (Sonoma):** right-click the app → **Open** → **Open**.
-- Terminal alternative (either version):
-  `xattr -dr com.apple.quarantine /Applications/CodeWithVoice.app`
+    Releases aren't notarized by Apple, so macOS blocks the first launch. To allow it:
 
-*(Prefer running from source? See [Developing](#developing-from-a-source-checkout)
-below.)*
+    - **macOS 15 or later:** double-click the app and dismiss the warning. Open **System Settings → Privacy & Security**, scroll down, and click **Open Anyway**.
+    - **macOS 14:** right-click the app, choose **Open**, and click **Open** again.
 
-## 2. Launch the app
+    You can also remove the block from a terminal:
 
-Open **CodeWithVoice** from Applications. The menu bar shows `⏳` while models
-load. The first launch downloads whisper-small (~500 MB) and Kokoro (~330 MB)
-from Hugging Face — a few minutes on a fast connection; a notification tells
-you the download is running. Subsequent launches load in 10–25 seconds. When
-the title flips to `●`, it's ready.
+    ```bash
+    xattr -dr com.apple.quarantine /Applications/CodeWithVoice.app
+    ```
 
-## 3. Grant permissions
+=== "Build from source"
 
-The first time you dictate, macOS prompts for three permissions, all
-attributed to **CodeWithVoice** itself. Approve all three under
-**System Settings → Privacy & Security**:
+    You need [Homebrew](https://brew.sh) and [uv](https://docs.astral.sh/uv/getting-started/installation/).
 
-1. **Microphone**
-2. **Accessibility**
-3. **Input Monitoring**
+    ```bash
+    git clone https://github.com/yoshuacas/codewithvoice.git
+    cd codewithvoice
+    make install
+    make espeak
+    make app
+    cp -R dist/CodeWithVoice.app /Applications/
+    ```
 
-After granting Input Monitoring, quit the app (menu bar → Quit) and open it
-again so the hotkey listeners pick up the grant.
+    `make espeak` installs `espeak-ng`, which the speaking voice uses for words it doesn't know. `make app` builds `dist/CodeWithVoice.app`, which takes a few minutes.
 
-## 4. Start at login (optional)
+    A build you make yourself is signed with a new identity each time, so macOS asks for the permissions again after every rebuild. [Keep permissions across rebuilds](../guide/fix-permissions.md#keep-permissions-across-rebuilds) shows how to avoid that.
 
-Click the menu-bar icon → **Start at Login**. The bar now comes up with every
-reboot. Details: [How to start codewithvoice at login](../guide/start-at-login.md).
+## 2. Open CodeWithVoice
 
-## 5. Dictate
+Open **CodeWithVoice** from Applications. It has no Dock icon and no window. Look for `⏳` in the menu bar.
 
-1. Open TextEdit and click into the document.
-2. Hold **Right Option**, say *"hello world, this is my first dictation"*, release.
-3. Watch the menu bar: `🔴` recording → `⏳` transcribing → `✓` done.
+The first launch downloads two models from Hugging Face: the speech model (about 200 MB) and the speaking voice (about 300 MB). A notification tells you the download has started. When the menu bar icon changes to `●`, the app is ready. Later launches take 10 to 20 seconds.
 
-Your words appear at the cursor. If you spoke for more than ~5 seconds, you'll
-see confirmed words being typed *while* you talk — that's live typing.
+## 3. Allow the three permissions
 
-## 6. Hear it back
+When a permission is missing, the settings window opens on the **Permissions** tab and shows the state of each one.
 
-Select the text you just dictated and press **⌃⌥S** (Control+Option+S).
-Kokoro reads it aloud.
+| Permission | What CodeWithVoice uses it for |
+|---|---|
+| Microphone | To hear you |
+| Input Monitoring | To notice when you hold the dictation key |
+| Accessibility | To type and paste text into other apps |
 
-That's it — you have a working local dictation setup.
+1. Click **Open System Settings** next to each permission that isn't allowed, and turn on **CodeWithVoice** in the pane that opens. macOS asks for Microphone by itself the first time you dictate. If CodeWithVoice isn't listed under Accessibility, click **+** and add it from Applications.
+2. Quit CodeWithVoice from its menu and open it again. The app reads Input Monitoring and Accessibility only when it starts.
+3. Open **Settings… → Permissions** from the menu. All three rows read **Allowed**.
 
-## 7. Optional: spoken summaries from Claude Code
+## 4. Dictate a sentence
 
-If you use Claude Code, close the loop — dictate your prompts with Right
-Option, and hear a one-sentence spoken summary when Claude finishes each turn:
+1. Open TextEdit and click in a document.
+2. Hold **Right Option**. The menu bar icon turns to `🔴` and the Flow Bar appears at the bottom of the screen.
+3. Wait about half a second, then say: "Hello world, this is my first dictation."
+4. Release the key.
 
-```bash
-mkdir -p ~/.claude/hooks
-cp hooks/speak-summary.py ~/.claude/hooks/
-```
+The Flow Bar shows a `✓` and the sentence is in your document.
 
-Then add to `~/.claude/settings.json` (create it if missing):
+The microphone needs about half a second to start, and words spoken before then aren't captured. The bars in the Flow Bar move once it is listening.
 
-```json
-{
-  "hooks": {
-    "Stop": [
-      {
-        "type": "command",
-        "command": "python3 ~/.claude/hooks/speak-summary.py",
-        "async": true,
-        "timeout": 60
-      }
-    ]
-  }
-}
-```
+If nothing happened, see [Fix a dictation key that does nothing](../guide/fix-permissions.md).
 
-Start a new Claude Code session anywhere, ask it something, and the bar speaks
-the summary. Details and tuning:
-[How to get spoken summaries from Claude Code](../guide/claude-code-voice.md).
+## 5. Try hands-free mode
 
-## Developing from a source checkout
+1. Tap **Right Option** twice, quickly. The Flow Bar reads `Hands-free: tap Right Option to stop`.
+2. Take your hand off the keyboard and say two or three sentences.
+3. Tap **Right Option** once.
 
-To hack on codewithvoice (or if you'd rather not download a 500 MB DMG), run
-it from a clone. You'll need [Homebrew](https://brew.sh) and
-[uv](https://docs.astral.sh/uv/getting-started/installation/):
+Press **Esc** during a recording to cancel it. Nothing is typed.
 
-```bash
-git clone https://github.com/yoshuacas/codewithvoice.git
-cd codewithvoice
-make install    # uv sync
-make espeak     # espeak-ng: Kokoro's fallback for words outside its lexicon
-make run
-```
+## 6. Hear it read back
 
-Note that when running from a terminal, the three permissions attach to the
-*terminal app*, not to codewithvoice — see
-[How to fix hotkeys that do nothing](../guide/fix-permissions.md). Build your
-own bundle with `make app` (and `make dmg` to package it).
+Select the text you dictated and press **⌃⌥S** (Control, Option, S). CodeWithVoice reads the selection aloud.
 
-**What next?**
+## Next steps
 
-- [How to fix hotkeys that do nothing](../guide/fix-permissions.md) — if step 5 didn't work
-- [How to tune or disable live typing](../guide/live-typing.md)
-- [Hotkeys and menu reference](../reference/index.md)
+- You dictated with Live typing on, which types words as you speak and leaves them exactly as heard. To get filler words removed and punctuation by voice, [turn Live typing off and choose your text cleanup rules](../guide/clean-up-dictation.md).
+- If names and technical terms come out wrong, [add them to your vocabulary](../guide/improve-accuracy.md).
+- If you use Claude Code, [dictate your prompts and hear a summary of each reply](../guide/claude-code-voice.md).
+- To have CodeWithVoice running after every restart, turn on **Start at login** under **Settings… → General**.

@@ -1,97 +1,99 @@
-<p align="center"><em>Local, accurate voice dictation for macOS — Whisper ASR + Kokoro TTS in a single menu-bar app.</em></p>
+<h1 align="center">CodeWithVoice</h1>
+
+<p align="center"><em>Dictation for developers that runs on your Mac.</em></p>
 
 <p align="center">
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license" /></a>
+  <img src="https://img.shields.io/badge/macOS-14%2B-lightgrey" alt="macOS 14 or later" />
+  <img src="https://img.shields.io/badge/Apple%20Silicon-required-lightgrey" alt="Apple Silicon required" />
+</p>
+
+<p align="center">
+  <a href="#install">Install</a> ·
   <a href="https://yoshuacas.github.io/codewithvoice/">Documentation</a> ·
-  <a href="https://yoshuacas.github.io/codewithvoice/tutorials/getting-started/">Getting started</a> ·
-  <a href="https://yoshuacas.github.io/codewithvoice/reference/">Reference</a> ·
-  <a href="./AGENTS.md">Agent guide</a>
+  <a href="https://yoshuacas.github.io/codewithvoice/guide/">Guides</a> ·
+  <a href="https://yoshuacas.github.io/codewithvoice/reference/glossary/">Glossary</a>
 </p>
 
 ---
 
-# codewithvoice
+## What is CodeWithVoice?
 
-**codewithvoice** replaces macOS built-in dictation with a menu-bar app that runs
-entirely on-device: [mlx-whisper](https://github.com/ml-explore/mlx-examples) for
-speech-to-text and [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) for
-text-to-speech, in one process. Apple's dictation types instantly but mishears
-constantly; this types a couple of seconds behind your voice, and gets the words
-right.
+CodeWithVoice is a macOS menu bar app for dictation. Hold Right Option, say what you want to write, and release. The text is typed where your cursor is: a Claude Code prompt, a terminal, an editor, an email.
 
-Because it types into whatever has focus, it works as **voice input for AI coding
-tools** — talk your prompts into Claude Code, Cursor, aider, or any terminal or
-editor. No subscription required (Claude Code's built-in `/voice` is gated to
-Anthropic subscription plans), no audio sent anywhere.
+The speech model is OpenAI's Whisper, and it runs on your Mac through Apple's MLX framework. No audio is sent anywhere. Two optional features, AI edit and Command Mode, send the text of a dictation to Claude Haiku on Amazon Bedrock through your own AWS account. Both are off when you install.
 
-## Key features
+## Features
 
-- **Push-to-talk dictation** — hold Right Option, speak, release; text lands at your cursor.
-- **Live typing** — confirmed words are typed *while* you speak (LocalAgreement-2 over chunked whisper passes), with layered guards against whisper's silence-hallucination loops.
-- **Speak-back** — ⌃⌥S reads the selected text aloud; 8 Kokoro voices.
-- **Spoken Claude Code summaries** — a Stop hook speaks a one-sentence summary of every turn, so you hear what happened instead of reading walls of text. Works for any tool via `codewithvoice-speak` or the speak spool.
-- **100% local** — audio never leaves the machine; models are ~500 MB (whisper-small-q4) + ~330 MB (Kokoro).
-- **Clipboard-safe** — paste injection snapshots and restores clipboard contents, including rich types.
-- **Single process** — no daemon, no HTTP; one `rumps` app owns hotkeys, mic, models, and injection.
+- **Push-to-talk and hands-free mode.** Hold the dictation key (Right Option by default) to dictate, or tap it twice to dictate without holding it. Esc cancels.
+- **Flow Bar.** A small bar at the bottom of the screen shows the microphone level and the words heard so far.
+- **Text cleanup.** Three rules remove filler words, turn "comma" and "new line" into the symbol, and format spoken lists.
+- **Vocabulary, dictionary, snippets.** In a test of 24 sentences full of product names, adding the names to the vocabulary cut the word error rate from 11.9% to 3.0%.
+- **AI edit.** Claude removes false starts and applies corrections you make mid-sentence, in about 0.6 seconds, with a tone set for each app.
+- **Command Mode.** Select text, hold the dictation key, press Right Shift, and say "make this shorter".
+- **Spoken summaries.** A Claude Code hook reads a one-sentence summary of each reply aloud. ⌃⌥S reads any selected text.
+- **History.** Dictations are kept on your Mac for 30 days, with search.
 
-## Quickstart
+## Install
 
-Requires Apple Silicon and macOS 14+.
+You need a Mac with Apple Silicon and macOS 14 or later.
 
-1. Download `CodeWithVoice-<version>.dmg` from the
-   [latest release](https://github.com/yoshuacas/codewithvoice/releases) and
-   drag **CodeWithVoice** to Applications.
-2. First open (releases aren't notarized yet): on Sequoia, double-click, then
-   **System Settings → Privacy & Security → Open Anyway**; on Sonoma,
-   right-click → **Open**.
-3. Wait for the model download (~850 MB, first run only): ⏳ → ●.
-4. Grant **Microphone**, **Accessibility**, and **Input Monitoring** to
-   CodeWithVoice when prompted, relaunch, then hold **Right Option** in any
-   text field and speak.
-5. Menu bar → **Start at Login** to have it at every reboot.
+1. Download `CodeWithVoice-<version>.dmg` from [Releases](https://github.com/yoshuacas/codewithvoice/releases) and drag **CodeWithVoice** to Applications.
+2. Open it. Releases aren't notarized, so macOS blocks the first launch. On macOS 15, open **System Settings → Privacy & Security** and click **Open Anyway**. On macOS 14, right-click the app and choose **Open**.
+3. Wait for the menu bar icon to change from `⏳` to `●`. The first launch downloads about 500 MB of models.
+4. Allow Microphone, Input Monitoring, and Accessibility on the Permissions tab that opens, then quit and reopen the app.
+5. Click in a text field, hold **Right Option**, wait half a second, speak, and release.
 
-Full walkthrough:
-[Getting started](https://yoshuacas.github.io/codewithvoice/tutorials/getting-started/).
+The [tutorial](https://yoshuacas.github.io/codewithvoice/tutorials/getting-started/) covers each step in detail.
 
-### Developing
+## Build from source
 
-With [Homebrew](https://brew.sh) and [uv](https://docs.astral.sh/uv/):
+You need [Homebrew](https://brew.sh) and [uv](https://docs.astral.sh/uv/).
 
 ```bash
 git clone https://github.com/yoshuacas/codewithvoice.git
 cd codewithvoice
-make install
-make espeak    # Kokoro fallback for uncommon words
-make run       # first run downloads models (~850 MB), then ⏳ → ●
-make app       # build dist/CodeWithVoice.app; make dmg packages it
+make install   # create the virtual environment
+make espeak    # install espeak-ng for the speaking voice
+make run       # run from the terminal
+make app       # or build dist/CodeWithVoice.app
 ```
 
-For the full voice loop with Claude Code — dictate your prompt, hear a spoken
-summary of each response — add the
-[Stop hook](https://yoshuacas.github.io/codewithvoice/guide/claude-code-voice/)
-(one settings.json entry, ~2 minutes).
+When you run from a terminal, macOS assigns the three permissions to the terminal app.
+
+## Use it with Claude Code
+
+Dictate your prompt into the Claude Code input the same way as into any app. To hear a summary of each reply, add the Stop hook:
+
+```bash
+mkdir -p ~/.claude/hooks
+curl -fsSL -o ~/.claude/hooks/speak-summary.py \
+  https://raw.githubusercontent.com/yoshuacas/codewithvoice/main/hooks/speak-summary.py
+```
+
+Then register it in `~/.claude/settings.json`, as shown in [Dictate to Claude Code and hear its replies](https://yoshuacas.github.io/codewithvoice/guide/claude-code-voice/).
 
 ## Documentation
 
-Full docs at **[yoshuacas.github.io/codewithvoice](https://yoshuacas.github.io/codewithvoice/)**:
+- [Install and dictate](https://yoshuacas.github.io/codewithvoice/tutorials/getting-started/): the tutorial
+- [Guides](https://yoshuacas.github.io/codewithvoice/guide/): hands-free mode, text cleanup, AI edit, Claude Code, troubleshooting
+- [Reference](https://yoshuacas.github.io/codewithvoice/reference/): shortcuts, settings, configuration, files
+- [Glossary](https://yoshuacas.github.io/codewithvoice/reference/glossary/): each term, with the Wispr Flow name for the same feature
+- [How it works](https://yoshuacas.github.io/codewithvoice/explanation/architecture/): architecture, microphone handling, privacy
 
-- [Tutorial: getting started](https://yoshuacas.github.io/codewithvoice/tutorials/getting-started/)
-- [Guides](https://yoshuacas.github.io/codewithvoice/guide/) — permissions, live-typing tuning, voices, login launch, slow-ASR diagnosis
-- [Reference](https://yoshuacas.github.io/codewithvoice/reference/) — hotkeys, menu, config keys, models, module map
-- [How it works](https://yoshuacas.github.io/codewithvoice/explanation/architecture/) — the single-process design and how live typing works on a non-streaming model
+The site is built from [`docs/`](./docs) with MkDocs Material. `make docs` serves it locally.
 
-Source for all pages lives in [`./docs`](./docs) (MkDocs Material; `make docs`
-serves it locally). AI coding agents: start at [AGENTS.md](./AGENTS.md).
+## Limits
 
-## Project layout
+- macOS on Apple Silicon only.
+- Text cleanup, the dictionary, snippets, and AI edit apply when Live typing is off.
+- Words spoken in the first half second after you press the dictation key aren't captured.
+- AI edit and Command Mode need an AWS account with access to Claude Haiku on Amazon Bedrock.
 
-```text
-src/voicebar/     — the app (engine/, streaming.py, recorder, hotkeys, inject…)
-docs/             — documentation site source (MkDocs Material)
-samples/          — sample audio used by `make smoke`
-scripts/          — build-app.sh / build-dmg.sh (release), login-item.sh (source)
-Makefile          — install / run / smoke / espeak / docs / app / dmg
-```
+## Contributing
+
+[CONTRIBUTING.md](./CONTRIBUTING.md) has the setup and test commands. AI coding agents should read [AGENTS.md](./AGENTS.md) first. To report a security problem, see [SECURITY.md](./SECURITY.md).
 
 ## License
 
-[MIT](./LICENSE). Whisper weights are MIT, Kokoro TTS is Apache 2.0.
+[MIT](./LICENSE). The Whisper weights are MIT licensed and Kokoro is Apache 2.0.

@@ -1,41 +1,22 @@
-# How to start codewithvoice at login
+# Start at login
 
-**Goal:** have the bar running after every reboot without keeping a terminal
-window open.
+## The installed app
 
-## Installed app (recommended)
+Click the menu bar icon, open **Settings… → General**, and turn on **Start at login**. CodeWithVoice registers itself as a Login Item, which you can also see under **System Settings → General → Login Items & Extensions**. Turn the switch off to remove it.
 
-If you installed **CodeWithVoice.app** (from the DMG), click the menu-bar
-icon → **Settings…** → **General** and turn on **Start at login**. That's it —
-the app registers itself under
-**System Settings → General → Login Items & Extensions** via Apple's
-`SMAppService` API, and turning the switch off removes it.
+## A source checkout
 
-> A Login Item is used deliberately instead of a `launchd` LaunchAgent: a
-> background daemon was removed from this project on purpose and must not come
-> back.
-
-## Running from a source checkout
-
-The **Start at login** switch only appears in the bundled app (macOS needs
-an `.app` to register). From a clone, use the Login Item script instead:
+The **Start at login** switch appears only in the installed app, because macOS registers Login Items for app bundles. From a source checkout, use the script:
 
 ```bash
 make login          # register the Login Item
-make login-remove   # undo
+make login-remove   # remove it
 ```
 
-This writes a `start.command` launcher in the repo and registers it as a macOS
-Login Item via `scripts/login-item.sh` (idempotent — rerun any time). Check the
-current state with `./scripts/login-item.sh status`.
+`make login` writes a `start.command` launcher in the repository and registers it as a Login Item. You can run it again at any time. To check the current state:
 
-For a one-off launch, `./start.sh` (or `make run`) starts the bar from
-anywhere.
+```bash
+./scripts/login-item.sh status
+```
 
-### Caveat: source-checkout permissions follow the host app
-
-`.command` files open in Terminal, so the Microphone / Accessibility /
-Input Monitoring grants must be on **Terminal** (see
-[How to fix hotkeys that do nothing](fix-permissions.md)). If you normally run
-from iTerm, you'll be granting a second set for Terminal. The installed .app
-does not have this problem — it owns its permissions.
+macOS opens `.command` files in Terminal, so the Microphone, Accessibility, and Input Monitoring permissions must be allowed for **Terminal**. If you usually run CodeWithVoice from another terminal app, you will allow them a second time for Terminal. The installed app holds its own permissions and doesn't have this problem.

@@ -1,47 +1,60 @@
-# How to fix hotkeys that do nothing
+# Fix a dictation key that does nothing
 
-**Goal:** Right Option or ⌃⌥S is pressed and nothing happens — no recording
-indicator, no notification.
+## 1. Check the three permissions
 
-**You'll need:** to know which app owns the grants — **CodeWithVoice** itself
-if you installed the .app, or your terminal app if you run from a source
-checkout.
+Click the menu bar icon and open **Settings… → Permissions**. Each row must read **Allowed**.
 
-macOS attributes permissions to the *host application* of the process. The
-installed **CodeWithVoice.app** owns its grants directly. When you launch from
-a terminal instead, the grants live on Terminal (or iTerm, …) — not on Python
-or the bar app — and switching terminals means granting everything again.
+| Permission | What you see when it is missing |
+|---|---|
+| Input Monitoring | Nothing happens when you press the dictation key or ⌃⌥S |
+| Microphone | The menu bar icon stays at `⚠` and a "Microphone error" notification appears |
+| Accessibility | The Flow Bar appears and the recording is transcribed, but no text is typed. A "Paste blocked" notification can appear |
 
-> **Unsigned builds:** while releases are ad-hoc signed (no Apple Developer
-> ID), macOS treats each update as a new app — expect to re-grant the three
-> permissions after updating CodeWithVoice.app.
+Click **Open System Settings** next to a missing permission and turn on **CodeWithVoice** in the pane that opens. If CodeWithVoice isn't in the Accessibility list, click **+** and add it from Applications. macOS doesn't ask for Accessibility by itself.
 
-## After updating the app: no prompt, grants silently dead
+If you run CodeWithVoice from a terminal with `make run`, macOS assigns the permissions to the terminal app. Allow them for Terminal, iTerm2, or whichever terminal you use.
 
-macOS does **not** re-prompt after you replace the .app: the old permission
-entries (bound to the previous build's signature) still exist under the same
-bundle ID, so it silently denies instead of asking. Reset them, then relaunch
-and re-grant:
+## 2. Quit and reopen the app
+
+Click the menu bar icon, choose **Quit**, and open CodeWithVoice again.
+
+CodeWithVoice reads Input Monitoring and Accessibility once, when it starts. A permission you allow while it is running has no effect until the next launch. Microphone takes effect immediately.
+
+## 3. Reset permissions after replacing the app
+
+If you replaced the app with a build signed by a different identity, macOS keeps the old permission records and denies the new build without asking. This happens after every rebuild from source unless you [keep permissions across rebuilds](#keep-permissions-across-rebuilds).
+
+Remove the old records, open the app, and allow the permissions again:
 
 ```bash
 tccutil reset Accessibility io.github.yoshuacas.codewithvoice
-tccutil reset ListenEvent   io.github.yoshuacas.codewithvoice   # Input Monitoring
+tccutil reset ListenEvent   io.github.yoshuacas.codewithvoice
 tccutil reset Microphone    io.github.yoshuacas.codewithvoice
 ```
 
-Missing **Accessibility** is the sneakiest case: hotkeys fire and
-transcription runs (the log shows `[asr]` lines), but the synthesized
-keystrokes are dropped without any error — dictated text simply never
-appears. Accessibility never triggers a prompt on its own; add the app
-manually with **+** in that pane.
+`ListenEvent` is the name `tccutil` uses for Input Monitoring.
 
-To stop re-granting after every rebuild, sign with a stable identity. The
-build script looks for a keychain identity named **`CodeWithVoice Signing`**
-and uses it automatically (the `==> Signing as:` build line shows which
-identity was picked); any other name still works via
-`SIGN_IDENTITY="<certname>" make app`. Create the identity either in Keychain
-Access (**Certificate Assistant → Create a Certificate…**, Identity Type
-*Self-Signed Root*, Certificate Type **Code Signing**) or from a terminal:
+## 4. Read what the app reports
+
+- **The `Status:` line.** The first item in the menu keeps the reason for the last error, even if you missed the notification.
+- **A `⚠` icon that stays.** The microphone couldn't be opened. If the status mentions `PaErrorCode -9986`, an audio device was connected or removed and CodeWithVoice still has the old device list. Choose a device under **Microphone** in the menu, or quit and reopen the app.
+- **A `🟡` icon.** Dictation works, but an AI feature is on and Claude can't be reached. See [When Claude can't be reached](ai-edit.md#when-claude-cant-be-reached).
+- **Copy diagnostics.** This menu item copies a report to the clipboard with the app version, the state of each permission, the audio devices, and the last 150 lines of the log. The log contains timings and errors, and never the text you dictated.
+- **The log file.** The installed app writes to `~/Library/Logs/CodeWithVoice.log`. From a source checkout, the same lines appear in the terminal.
+
+## Other cases
+
+**Text appears in some fields and not others.** Password fields and other secure fields refuse typed and pasted input from any app. CodeWithVoice leaves the text on the clipboard so you can paste it yourself.
+
+**⌃⌥S reads nothing.** CodeWithVoice copies your selection with ⌘C after you let go of Control and Option. If you keep them held for more than a second, the copy fails in most apps. Release the keys as soon as you have pressed them.
+
+**"Thank you" or "Bye" appears when you didn't dictate.** Versions before 0.5.1 transcribed a brief, accidental press of the dictation key as a stock phrase. Update to the current version.
+
+## Keep permissions across rebuilds
+
+If you build the app yourself, `make app` signs with a new temporary identity on every build unless your keychain holds a certificate named `CodeWithVoice Signing`. macOS ties permissions to the identity that signed the app, so with that certificate every build keeps its permissions.
+
+Create the certificate once:
 
 ```bash
 openssl req -x509 -newkey rsa:2048 -keyout key.pem -out cert.pem -days 3650 -nodes \
@@ -50,71 +63,19 @@ openssl req -x509 -newkey rsa:2048 -keyout key.pem -out cert.pem -days 3650 -nod
   -addext "extendedKeyUsage=critical,codeSigning" \
   -addext "basicConstraints=critical,CA:false"
 openssl pkcs12 -export -legacy -out cert.p12 -inkey key.pem -in cert.pem \
-  -passout pass:tmpimport -name "CodeWithVoice Signing"   # -legacy: security(1) can't read OpenSSL 3 default PKCS12
+  -passout pass:tmpimport -name "CodeWithVoice Signing"
 security import cert.p12 -k ~/Library/Keychains/login.keychain-db \
   -P tmpimport -T /usr/bin/codesign
 security add-trusted-cert -r trustRoot -p codeSign \
-  -k ~/Library/Keychains/login.keychain-db cert.pem     # may prompt for your login password
+  -k ~/Library/Keychains/login.keychain-db cert.pem
 rm key.pem cert.pem cert.p12
 ```
 
-Approve the keychain prompt on the first `make app` (**Always Allow**). One
-last `tccutil` reset + re-grant is needed when switching an installed ad-hoc
-build to the signed identity; after that, grants survive every rebuild.
+The `-legacy` flag is required because the macOS `security` tool can't read the default format OpenSSL 3 writes. `security add-trusted-cert` can ask for your login password.
 
-## Checklist
+Then:
 
-Open **System Settings → Privacy & Security** and verify the right app
-(CodeWithVoice, or your terminal) is enabled under all three panes:
+1. Run `make app`. The build prints `==> Signing as: CodeWithVoice Signing`. Click **Always Allow** if macOS asks whether `codesign` can use the key.
+2. Install the build, reset the permissions once with the three `tccutil` commands above, and allow them again.
 
-| Pane | Symptom when missing |
-|---|---|
-| **Input Monitoring** | Hotkeys never fire; nothing happens at all |
-| **Microphone** | Title sticks at `⚠` and a "Microphone error" notification appears; the `Status:` menu item keeps the error text. If the text says `PaErrorCode -9986`, the cause is usually an audio device that changed after launch, not a permission. The app re-scans devices automatically; if the `⚠` stays, pick a device under **Microphone** in the menu or relaunch the app |
-| **Accessibility** | Transcription works but no text appears (the synthesized ⌘V is blocked); "Paste blocked" notification |
-
-## After changing a grant
-
-1. Quit the app: menu bar `●` → **Quit**.
-2. Relaunch: open CodeWithVoice.app again (or `make run` from a checkout).
-
-Microphone takes effect immediately, but the `pynput` listeners only read
-Input Monitoring and Accessibility state at startup — a relaunch is required.
-
-## Speak (⌃⌥S) works in some apps but not others
-
-The app waits for you to physically release ⌃ and ⌥ before synthesizing the
-⌘C that grabs your selection — macOS merges held modifiers into synthesized
-keystrokes, and ⌘⌃⌥C matches no Copy command in most apps (terminals are the
-strictest). If speak-selection still fails somewhere, release the hotkey
-promptly after pressing it, and check the log for `[hotkeys]` errors.
-
-## Startup crash in the keyboard listener (`AXIsProcessTrusted`)
-
-If the log shows a traceback ending in
-
-```
-  File ".../objc/_lazyimport.py", line 359, in get_constant
-    funcmap.pop(name)
-KeyError: 'AXIsProcessTrusted'
-```
-
-the PTT listener thread died at startup, so Right Option does nothing even
-though the models loaded fine. This is a thread-safety race in pyobjc's
-lazy-import machinery when two listeners resolve the same symbol at once.
-codewithvoice pre-resolves it on the main thread before starting the listeners
-(`hotkeys._warm_ax_trust`); if you still see this, relaunch with `make run`.
-
-## Still stuck
-
-- Click the menu bar icon and read the `Status:` item — it keeps the text of
-  the last error (e.g. the exact microphone failure) even if you missed the
-  notification.
-- Check you're testing in a normal text field. Password and other secure fields
-  reject synthesized keystrokes by design; the text is left on the clipboard.
-- Click **Copy diagnostics** in the menu and paste the report somewhere you
-  can read it: it lists the permission state, audio devices, and recent log
-  lines in one place.
-- Read the log: the installed .app writes to `~/Library/Logs/CodeWithVoice.log`;
-  from a source checkout, run in a foreground terminal and watch its output.
-  Permission errors from the listeners print as `[hotkeys] ...` lines.
+To sign with a certificate that has another name, run `SIGN_IDENTITY="<name>" make app`.

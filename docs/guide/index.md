@@ -1,20 +1,26 @@
 # Guides
 
-Task-focused recipes. If you're new, do the
-[getting started tutorial](../tutorials/getting-started.md) first.
+If you haven't installed CodeWithVoice yet, start with [Install and dictate](../tutorials/getting-started.md).
 
-## Setup
+## Dictating
 
-- [How to fix hotkeys that do nothing](fix-permissions.md) — the permission checklist, and why grants attach to your terminal app.
-- [How to start codewithvoice at login](start-at-login.md) — keep it running without a terminal window.
+- [Dictate hands-free](dictate-hands-free.md): start with a double-tap, finish with one tap, and change the dictation key.
+- [Choose how text appears](live-typing.md): type words as you speak, or paste the finished text when you release the dictation key.
+- [Improve accuracy](improve-accuracy.md): add your vocabulary, set the language, and try a larger speech model.
+- [Clean up dictated text](clean-up-dictation.md): remove filler words, dictate punctuation, and add dictionary entries and snippets.
+- [Use AI edit and Command Mode](ai-edit.md): have Claude tidy what you dictate and edit selected text by voice.
 
-## Daily use
+## Coding tools
 
-- [How to tune or disable live typing](live-typing.md) — change the commit cadence, or revert to paste-on-release.
-- [How to record an interview to a transcript](record-interviews.md) — hands-free long-form capture saved to a file.
-- [How to change the speaking voice](change-voice.md) — pick among the 8 Kokoro voices.
-- [How to get spoken summaries from Claude Code](claude-code-voice.md) — a Stop hook speaks a one-sentence summary of every turn.
+- [Dictate to Claude Code and hear its replies](claude-code-voice.md): dictate prompts and hear a one-sentence summary of each reply.
+
+## Other tasks
+
+- [Record an interview](record-interviews.md): save a long conversation as a transcript and an audio file.
+- [Change the speaking voice](change-voice.md): pick one of eight voices.
+- [Start at login](start-at-login.md): open CodeWithVoice after every restart.
 
 ## Troubleshooting
 
-- [How to diagnose slow transcription](diagnose-slow-asr.md) — spot memory-pressure thrashing and fix it.
+- [Fix a dictation key that does nothing](fix-permissions.md): permissions, the yellow and warning icons, and where to find the log.
+- [Fix slow transcription](diagnose-slow-asr.md): find out whether the speech model was pushed out of memory.

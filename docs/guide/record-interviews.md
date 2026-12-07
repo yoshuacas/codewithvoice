@@ -1,50 +1,30 @@
-# How to record an interview to a transcript
+# Record an interview
 
-**Goal:** capture a whole conversation hands-free — no push-to-talk — and get a
-saved, timestamped transcript you can read afterwards to assess a candidate.
-
-Unlike dictation, this mode types nothing into other apps. It records until you
-stop it and writes the transcript and the raw audio to a file.
+Interview recording captures a long conversation and saves it as a transcript and an audio file. It types nothing into other apps, and it runs until you stop it.
 
 ## Record
 
-1. Wait for the menu bar to show `●` (models loaded).
-2. Click the menu → **Start interview recording**. The title changes to `🎙`
-   and the status line shows elapsed time and a running word count.
-3. Run the interview. The transcript is written live, so you can watch the file
-   grow if you like.
-4. Click the menu → **Stop interview recording**. The title shows `⏳` while the
-   final chunk transcribes, then flashes `✓`. A notification gives the saved path.
+1. Wait for the menu bar icon to show `●`.
+2. Click the menu bar icon and choose **Start interview recording**. The icon changes to `🎙`, and the `Status:` line shows the elapsed time and a word count.
+3. Hold the conversation. CodeWithVoice adds to the transcript file about every 30 seconds.
+4. Click the menu bar icon and choose **Stop interview recording**. The icon shows `⏳` while the last part is transcribed. A notification gives the path of the saved transcript.
 
-The microphone captures whatever it can hear, so use a mic that picks up the
-room (or a conferencing setup) to catch everyone, not just yourself.
+To capture everyone in a room, use a microphone that picks up the room, such as a conference speakerphone, and choose it under **Microphone** in the menu before you start.
 
-## Where the transcript lands
+## Find the files
 
-`~/Documents/codewithvoice-interviews/`, as a pair named by start time:
+CodeWithVoice saves two files in `~/Documents/codewithvoice-interviews/`, named by the start time:
 
-- `interview_2026-06-26_14-30-05.txt` — the transcript, one `[m:ss] text` line
-  per ~30 s window.
-- `interview_2026-06-26_14-30-05.wav` — the raw 16 kHz mono audio.
+| File | Contents |
+|---|---|
+| `interview_2026-06-26_14-30-05.txt` | The transcript, with one `[m:ss] text` line for each 30 seconds or so |
+| `interview_2026-06-26_14-30-05.wav` | The audio, 16 kHz mono |
 
-Both are flushed to disk continuously, so if the app is quit or crashes
-mid-interview you keep everything captured up to that point — and the `.wav`
-lets you re-run transcription later.
+Both files are written to disk as the recording runs. If the app quits or crashes, you keep everything recorded up to that point, and you can transcribe the `.wav` file again later.
 
-## Notes and limits
+## Limits
 
-- **No speaker labels.** It's one continuous transcript; whisper doesn't
-  identify who is speaking. Note who's in the room at the top of your own copy
-  if you need it.
-- **Silence is dropped.** Near-silent 30 s windows are skipped to avoid whisper
-  inventing text over thinking pauses, so quiet gaps simply won't appear.
-- **One mic at a time.** Push-to-talk and ⌃⌥S speak are ignored while an
-  interview is recording — stop it first.
-- **Accuracy over latency.** The transcript updates roughly every 30 s; this is
-  long-form capture, not live typing.
-
-## Permissions
-
-Same as dictation: Microphone access must be granted to the terminal app that
-launched the bar, and grants are read at startup — relaunch after granting. See
-[fix hotkeys that do nothing](fix-permissions.md) for the full checklist.
+- The transcript has no speaker labels, because the speech model doesn't identify who is speaking.
+- CodeWithVoice leaves a nearly silent 30-second stretch out of the transcript, because the speech model tends to invent words over silence.
+- Dictation and ⌃⌥S don't work during an interview recording, because it keeps the microphone open. Stop the recording first.
+- The transcript is about 30 seconds behind the conversation.

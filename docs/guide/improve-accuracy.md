@@ -1,81 +1,57 @@
-# How to improve transcription accuracy
+# Improve accuracy
 
-**Goal:** fewer wrong words, especially names and technical terms.
-
-Do these in order. The first one gives the biggest gain for the least cost.
+Start with your vocabulary. In our test it cut word errors from 11.9% to 3.0%, and it adds about 0.02 seconds to each transcription pass. The later steps help less.
 
 ## 1. Add your vocabulary
 
-Whisper spells unfamiliar names by sound: "Supabase" becomes "super base",
-"kubectl" becomes "Q-Beck to". Give it the terms you use and it spells them
-correctly.
+The speech model spells unfamiliar names by sound. "Supabase" comes out as "super base" and "kubectl" as "Q-Beck to". The vocabulary is a list of the terms you use, and the speech model reads it before each dictation.
 
-1. Click the menu bar icon, then **Settings…** → **Words**. The first box is the vocabulary.
+1. Click the menu bar icon and open **Settings… → Words**. The first box is the vocabulary.
 2. Add one name or term per line:
 
     ```text
     Supabase
     kubectl
     Priya
-    Wispr Flow
     ```
 
-3. Click **Save**. The next dictation uses the new list; no restart needed.
+3. Click **Save**. Your next dictation uses the list.
 
-Keep the list to terms you actually say. Only about the first 600 characters
-are used, so put the most important terms first.
+Only about the first 600 characters are used, so list the terms you say most often first.
 
-In a test of 24 spoken sentences heavy with product names, the word error rate
-of the default model fell from 11.9% to 3.0% with the test's 14 terms in the
-vocabulary. The sentences were synthetic speech and the list matched them
-exactly, so expect a smaller gain in daily use.
+We tested this on 24 spoken sentences full of product and people names. With the default speech model, the word error rate fell from 11.9% to 3.0% once the 14 names were in the vocabulary. The sentences were synthetic speech and the list matched them exactly, so expect a smaller gain in daily use.
 
 ## 2. Set the language
 
-**Settings… → Dictation → Language** defaults to English. Pick another language if you
-dictate in it, or **Auto-detect** if you switch between languages. Auto-detect
-can guess wrong on clips of a second or two; a fixed language is more
-reliable.
+**Settings… → Dictation → Language** is English by default. Choose another language if you dictate in it. Choose **Auto-detect** only if you switch languages often, because detection can be wrong on a recording of a second or two.
 
-## 3. Try a larger model
+## 3. Try a larger speech model
 
-**Settings… → Dictation → Speech model** offers three models. The first switch to a model
-downloads it.
+**Settings… → Dictation → Speech model** offers three models. The first time you choose one, CodeWithVoice downloads it.
 
-| Model | Download | Memory | Time per pass | Errors without / with vocabulary |
+| Speech model | Download | Memory | Time per pass | Word errors without and with vocabulary |
 |---|---|---|---|---|
-| Small (default) | 200 MB | ~0.6 GB | 0.16 s | 11.9% / 3.0% |
-| Large v3 Turbo, compact | 470 MB | ~0.8–1.2 GB | 0.54 s | 7.1% / 4.5% |
-| Large v3 Turbo | 1.6 GB | ~1.8–2.3 GB | 0.53 s | 7.1% / 2.6% |
+| Small (default) | 200 MB | about 0.6 GB | 0.16 s | 11.9% and 3.0% |
+| Large v3 Turbo, compact | 470 MB | 0.8 to 1.2 GB | 0.54 s | 7.1% and 4.5% |
+| Large v3 Turbo | 1.6 GB | 1.8 to 2.3 GB | 0.53 s | 7.1% and 2.6% |
 
-Measured on an Apple Silicon Mac with the synthetic test described above
-(`scripts/bench_asr.py --synthetic`); clips averaged about 4 seconds.
+These numbers come from the same 24-sentence test on an Apple Silicon Mac, with recordings of about 4 seconds each. You can repeat it with `scripts/bench_asr.py --synthetic`.
 
-The turbo models know more names without help, but each pass takes about
-three times as long. Live typing re-transcribes the whole recording every
-2.5 seconds, so on long dictations the turbo models update the screen less
-often. If memory is tight, stay on Small: a model that gets paged out is far
-slower than a smaller one that stays in memory (see
-[Diagnose slow transcription](diagnose-slow-asr.md)).
+The Turbo models know more names without a vocabulary. Each pass takes about three times as long, so with Live typing on, words reach your app less often on a long dictation. If your Mac is short on memory, stay with Small. Transcription can be 10 to 50 times slower once macOS moves a larger speech model out of memory. See [Fix slow transcription](diagnose-slow-asr.md).
 
-## 4. Measure on your own voice
+## 4. Measure with your own voice
 
-The numbers above are from synthetic speech. To compare models on yours:
+The table above used synthetic speech. To compare speech models on your voice:
 
-1. Turn on **Save clips for benchmarking** under **Settings… → About**. From then on, each
-   successful dictation saves its audio and the typed text to
-   `~/Documents/codewithvoice-clips/` as a `.wav`/`.txt` pair. Nothing is
-   saved while it is off, and nothing is uploaded.
-2. Dictate normally until you have 20 or more clips.
-3. Open the `.txt` files and correct any mistakes, so each one says what you
-   actually said.
+1. Turn on **Save clips for benchmarking** under **Settings… → About**. Each dictation then saves its audio and text to `~/Documents/codewithvoice-clips/` as a `.wav` and `.txt` pair. Nothing is uploaded.
+2. Dictate as usual until you have 20 or more clips.
+3. Open each `.txt` file and correct it so that it says what you said.
 4. From a source checkout, run:
 
     ```bash
     uv run python scripts/bench_asr.py --clips ~/Documents/codewithvoice-clips --show
     ```
 
-    Add `--vocab Supabase kubectl …` to see what a vocabulary list changes.
+    Add `--vocab Supabase kubectl` with your own terms to see what a vocabulary changes.
 
-5. Turn **Save clips for benchmarking** off again and delete the folder when
-   you are done.
+5. Turn **Save clips for benchmarking** off and delete the folder.

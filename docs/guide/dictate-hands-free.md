@@ -1,38 +1,29 @@
-# How to dictate hands-free
+# Dictate hands-free
 
-**Goal:** dictate a long message without holding a key down.
+Hands-free mode records while you aren't holding the dictation key. Use it for a prompt or message that is too long to dictate with the key held down.
 
 ## Start and stop
 
-1. Tap the dictation key (Right Option by default) **twice**, quickly.
-2. The Flow Bar appears and says `Hands-free: tap Right Option to stop`. Take
-   your hand off the keyboard and speak.
-3. Tap the key **once** to finish. The text is transcribed and typed as usual.
+1. Tap the dictation key twice, quickly. The default dictation key is Right Option.
+2. The Flow Bar reads `Hands-free: tap Right Option to stop`. Take your hand off the keyboard and speak.
+3. Tap the dictation key once. CodeWithVoice transcribes the recording and types the text.
 
-Press **Esc** instead to throw the recording away.
+Press **Esc** to cancel. Nothing is typed.
 
-Each tap has to be short (under about a third of a second), and the second
-has to follow the first within about half a second. If you hold the second
-press, it is an ordinary hold-to-talk dictation.
+Each tap must be shorter than about a third of a second, and the second tap must start within about half a second of the first. If you hold the second press, CodeWithVoice treats it as push-to-talk and stops when you release.
 
 ## What to expect
 
-- The menu bar shows `🔴` and the Flow Bar stays on screen for as long as the
-  microphone is open.
-- A hands-free recording **stops by itself after 10 minutes** and types what
-  it has. For longer sessions use
-  [interview recording](record-interviews.md), which saves to a file.
-- Speak a moment after the second tap: the microphone needs about half a
-  second to start.
+- The menu bar icon stays at `🔴` and the Flow Bar stays on screen for as long as the microphone is open.
+- Hands-free mode stops after 10 minutes and types what it has. For a longer recording, use [interview recording](record-interviews.md), which saves to a file.
+- The microphone takes about half a second to start. Begin speaking a moment after the second tap.
 
-## Turn it off
+## Turn hands-free mode off
 
-If you double-tap by accident, turn off **Hands-free with a double-tap**
-under **Settings… → Dictation**. Hold-to-talk keeps working.
+If you start hands-free mode by accident, open **Settings… → Dictation** and turn off **Hands-free with a double-tap**. Push-to-talk keeps working.
 
 ## Change the dictation key
 
-**Settings… → Dictation → Dictation key** offers Right Option, Right Command,
-Right Control, and F13–F15 (for external keyboards). Hold-to-talk, hands-free,
-Command Mode (Right Shift during the hold), and Esc all follow the key you
-choose.
+Open **Settings… → Dictation → Dictation key** and choose Right Option, Right Command, Right Control, F13, F14, or F15. The function keys are for external keyboards that have them.
+
+Push-to-talk, hands-free mode, Command Mode, and Esc all follow the key you choose. The Fn (Globe) key isn't offered, because macOS doesn't report it to apps as a key press.

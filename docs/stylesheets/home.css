@@ -1,0 +1,30 @@
+/* Landing page (docs/index.md). Everything is scoped to .cwv-home. */
+.cwv-home .cwv-hero { text-align: center; padding: 2.2rem 0 1.2rem; }
+.cwv-home .cwv-hero h1 { font-size: 2.6rem; font-weight: 700; margin: 0 0 .4rem; letter-spacing: -.02em; }
+.cwv-home .cwv-tagline { font-size: 1.25rem; color: var(--md-default-fg-color--light); margin: 0 0 1.1rem; }
+.cwv-home .cwv-lead { max-width: 38rem; margin: 0 auto 1.4rem; font-size: .95rem; }
+.cwv-home .cwv-actions .md-button { margin: .2rem .3rem; }
+
+/* A drawing of the Flow Bar: bars that move, and the words being heard. */
+.cwv-demo { display: flex; justify-content: center; margin: 1.8rem 0 .4rem; }
+.cwv-pill {
+  display: inline-flex; align-items: center; gap: .7rem; max-width: 100%;
+  background: rgba(20, 20, 22, .92); color: #fff; border-radius: 999px;
+  padding: .55rem 1.1rem; border: 1px solid rgba(255, 255, 255, .16);
+  box-shadow: 0 6px 22px rgba(0, 0, 0, .28); font-size: .8rem; white-space: nowrap; overflow: hidden;
+}
+.cwv-bars { display: inline-flex; align-items: center; gap: 3px; height: 1.25rem; flex: none; }
+.cwv-bars i { display: block; width: 3px; height: 20%; border-radius: 2px; background: #fff; animation: cwv-bar 1.1s ease-in-out infinite; }
+.cwv-bars i:nth-child(2) { animation-delay: -.9s; } .cwv-bars i:nth-child(3) { animation-delay: -.2s; }
+.cwv-bars i:nth-child(4) { animation-delay: -.6s; } .cwv-bars i:nth-child(5) { animation-delay: -.35s; }
+.cwv-bars i:nth-child(6) { animation-delay: -.75s; } .cwv-bars i:nth-child(7) { animation-delay: -.1s; }
+.cwv-bars i:nth-child(8) { animation-delay: -.5s; } .cwv-bars i:nth-child(9) { animation-delay: -.85s; }
+.cwv-bars i:nth-child(10) { animation-delay: -.3s; } .cwv-bars i:nth-child(11) { animation-delay: -.65s; }
+.cwv-bars i:nth-child(12) { animation-delay: -.45s; }
+@keyframes cwv-bar { 0%, 100% { height: 18%; } 50% { height: 95%; } }
+@media (prefers-reduced-motion: reduce) { .cwv-bars i { animation: none; height: 55%; } }
+.cwv-caption { text-align: center; font-size: .7rem; color: var(--md-default-fg-color--light); margin: 0 0 1.6rem; }
+
+.cwv-home h2 { margin-top: 2.4rem; }
+.cwv-home .grid.cards > ul > li { border-radius: .5rem; }
+.cwv-home img.cwv-shot { border: 1px solid var(--md-default-fg-color--lightest); border-radius: .5rem; box-shadow: 0 4px 18px rgba(0, 0, 0, .12); }
