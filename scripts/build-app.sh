@@ -67,6 +67,28 @@ WRAP
   chmod +x "$script"
 done
 
+# Keep the build machine's paths (and so the builder's username) out of a
+# bundle that gets published. Three places record them:
+#   - console scripts installed by dependencies: their shebang is the absolute
+#     path of this build's python, so they are broken on any other Mac and
+#     nothing in the app runs them;
+#   - the project's direct_url.json, which records the wheel's file:// path;
+#   - python-build-standalone's sysconfig data.
+for f in "$RES/python/bin/"*; do
+  case "$(basename "$f")" in
+    python|python3|python3.12|codewithvoice|codewithvoice-speak) ;;
+    *) rm -f "$f" ;;
+  esac
+done
+rm -f "$RES"/python/lib/python3.12/site-packages/codewithvoice-*.dist-info/direct_url.json
+sed -i '' -e "s|$PBS_DIR|/install|g" -e "s|$ROOT|/build|g" \
+  "$RES/python/lib/python3.12/_sysconfigdata__darwin_darwin.py"
+if leaked="$(grep -rIl -e "$HOME" -e "$ROOT" "$RES" 2>/dev/null | head -5)" && [[ -n "$leaked" ]]; then
+  echo "error: the bundle still contains this machine's paths:" >&2
+  echo "$leaked" >&2
+  exit 1
+fi
+
 # ---- 3. Launcher, Info.plist, PkgInfo, icon -------------------------------
 # The launcher MUST be a compiled Mach-O binary that keeps running as the
 # bundle's main executable (it embeds python via libpython). A shell stub
