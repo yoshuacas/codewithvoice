@@ -174,6 +174,8 @@ working:
   since `security import` can't read OpenSSL 3's default PKCS12 format);
   `SIGN_IDENTITY` env var overrides; falls back to ad-hoc. The Developer ID
   signing/notarization seam is marked in the script.
+- `install.sh` (repo root, run by users as `curl … | sh`) installs the latest release without the Gatekeeper warning, because `curl` sets no quarantine attribute. It depends on two release assets with fixed names, `CodeWithVoice-<version>.dmg` and `CodeWithVoice-<version>.dmg.sha256` (written by `scripts/build-dmg.sh`), and on the tag being `v<version>`; keep those names. It must stay POSIX `sh`, read nothing from stdin (stdin is the script itself), need no admin password, and copy to a staging path before swapping so a failed copy never removes a working install. Releases are signed with the local self-signed cert and are not notarized (David declined the paid Apple Developer Program, 2026-12-07), so the browser-download path still needs "Open Anyway".
+- The build removes dependency console scripts, `direct_url.json`, and build paths from sysconfig data, then fails if `$HOME` or the repo path appears anywhere in the bundle. Don't weaken that check: published bundles once carried the builder's username in 44 files.
 - **Start at Login** in the bundled app uses `SMAppService`
   (`src/voicebar/login_item.py`) — this is a sanctioned Login Item, not the
   banned launchd-daemon topology. The menu item only appears when

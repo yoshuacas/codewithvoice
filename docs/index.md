@@ -1,5 +1,5 @@
 ---
-title: CodeWithVoice
+title: Dictation for developers that runs on your Mac
 description: Dictation for developers that runs on your Mac.
 hide:
   - navigation
@@ -103,7 +103,7 @@ Every setting applies as soon as you change it. The window has tabs for dictatio
 ## What it doesn't do yet
 
 - There is no Windows, Linux, or mobile version.
-- Releases aren't notarized by Apple, so the first launch needs one extra step in System Settings.
+- Releases aren't notarized by Apple. The [install command](tutorials/getting-started.md#1-install-the-app) avoids the macOS warning. A DMG downloaded in a browser needs one extra step in System Settings.
 - Text cleanup, the dictionary, snippets, and AI edit apply when Live typing is off. With Live typing on, words are typed as you speak, exactly as heard.
 - The microphone takes about half a second to start, so words spoken in that half second aren't captured.
 
