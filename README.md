@@ -36,15 +36,25 @@ The speech model is OpenAI's Whisper, and it runs on your Mac through Apple's ML
 
 ## Install
 
-You need a Mac with Apple Silicon and macOS 14 or later.
+You need a Mac with Apple Silicon and macOS 14 or later. Open Terminal and run:
 
-1. Download `CodeWithVoice-<version>.dmg` from [Releases](https://github.com/yoshuacas/codewithvoice/releases) and drag **CodeWithVoice** to Applications.
-2. Open it. Releases aren't notarized, so macOS blocks the first launch. On macOS 15, open **System Settings → Privacy & Security** and click **Open Anyway**. On macOS 14, right-click the app and choose **Open**.
-3. Wait for the menu bar icon to change from `⏳` to `●`. The first launch downloads about 500 MB of models.
-4. Allow Microphone, Input Monitoring, and Accessibility on the Permissions tab that opens, then quit and reopen the app.
-5. Click in a text field, hold **Right Option**, wait half a second, speak, and release.
+```bash
+curl -fsSL https://raw.githubusercontent.com/yoshuacas/codewithvoice/main/install.sh | sh
+```
+
+[install.sh](./install.sh) downloads the latest release (about 550 MB), checks it against the checksum published with the release, copies **CodeWithVoice** to Applications, and opens it. It doesn't ask for a password. Run the same command again to update.
+
+Then:
+
+1. Wait for the menu bar icon to change from `⏳` to `●`. The first launch downloads about 500 MB of models.
+2. Allow Microphone, Input Monitoring, and Accessibility on the Permissions tab that opens, then quit and reopen the app.
+3. Click in a text field, hold **Right Option**, wait half a second, speak, and release.
 
 The [tutorial](https://yoshuacas.github.io/codewithvoice/tutorials/getting-started/) covers each step in detail.
+
+### Install from the DMG
+
+You can also download `CodeWithVoice-<version>.dmg` from [Releases](https://github.com/yoshuacas/codewithvoice/releases) and drag **CodeWithVoice** to Applications. Releases aren't notarized, so macOS blocks the first launch of an app downloaded in a browser. On macOS 15, open **System Settings → Privacy & Security** and click **Open Anyway**. On macOS 14, right-click the app and choose **Open**.
 
 ## Build from source
 

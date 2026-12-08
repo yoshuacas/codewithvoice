@@ -39,6 +39,34 @@ make dmg   # dist/CodeWithVoice-<version>.dmg
 
 `make app` signs the build with a temporary identity unless your keychain has a certificate named `CodeWithVoice Signing`. [Keep permissions across rebuilds](https://yoshuacas.github.io/codewithvoice/guide/fix-permissions/#keep-permissions-across-rebuilds) explains how to create one.
 
+## Publish a release
+
+1. Set the new version in `pyproject.toml` and run `uv lock`.
+2. Build the app, copy it to Applications, and check that it starts and dictates:
+
+    ```bash
+    make app
+    ```
+
+3. Package the app you checked. The script writes the DMG and its checksum file to `dist/`:
+
+    ```bash
+    ./scripts/build-dmg.sh
+    ```
+
+    Don't use `make dmg` here, because it builds the app again first.
+
+4. Publish both files. `install.sh` downloads them by these names:
+
+    ```bash
+    gh release create v<version> \
+      dist/CodeWithVoice-<version>.dmg \
+      dist/CodeWithVoice-<version>.dmg.sha256 \
+      --title "CodeWithVoice <version>" --notes-file <notes.md>
+    ```
+
+The build fails if any file in the app contains your home folder or repository path, so a release never carries them.
+
 ## Check your change
 
 ```bash

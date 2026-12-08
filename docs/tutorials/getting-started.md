@@ -6,12 +6,26 @@ You need a Mac with Apple Silicon and macOS 14 or later.
 
 ## 1. Install the app
 
+=== "One command"
+
+    Open Terminal and run:
+
+    ```bash
+    curl -fsSL https://raw.githubusercontent.com/yoshuacas/codewithvoice/main/install.sh | sh
+    ```
+
+    The script downloads the latest release, which is about 550 MB, and checks it against the checksum published with the release. It then copies **CodeWithVoice** to Applications and opens it. It doesn't ask for a password. You can read [install.sh](https://github.com/yoshuacas/codewithvoice/blob/main/install.sh) before you run it.
+
+    macOS shows no "can't be opened" warning for an app installed this way, because `curl` doesn't mark files as downloaded from the internet.
+
+    Run the same command again to update to a newer release.
+
 === "Download"
 
     1. Open the [Releases page](https://github.com/yoshuacas/codewithvoice/releases) and download `CodeWithVoice-<version>.dmg`.
     2. Open the file and drag **CodeWithVoice** to **Applications**.
 
-    Releases aren't notarized by Apple, so macOS blocks the first launch. To allow it:
+    Releases aren't notarized by Apple, so macOS blocks the first launch of an app downloaded in a browser. To allow it:
 
     - **macOS 15 or later:** double-click the app and dismiss the warning. Open **System Settings → Privacy & Security**, scroll down, and click **Open Anyway**.
     - **macOS 14:** right-click the app, choose **Open**, and click **Open** again.
@@ -41,7 +55,7 @@ You need a Mac with Apple Silicon and macOS 14 or later.
 
 ## 2. Open CodeWithVoice
 
-Open **CodeWithVoice** from Applications. It has no Dock icon and no window. Look for `⏳` in the menu bar.
+Open **CodeWithVoice** from Applications. The install command has already opened it for you. The app has no Dock icon and no window. Look for `⏳` in the menu bar.
 
 The first launch downloads two models from Hugging Face: the speech model (about 200 MB) and the speaking voice (about 300 MB). A notification tells you the download has started. When the menu bar icon changes to `●`, the app is ready. Later launches take 10 to 20 seconds.
 

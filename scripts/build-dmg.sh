@@ -18,5 +18,8 @@ cp -R "$APP" "$STAGE/"
 ln -s /Applications "$STAGE/Applications"
 
 hdiutil create -volname "CodeWithVoice" -srcfolder "$STAGE" -ov -format UDZO "$DMG"
-shasum -a 256 "$DMG"
+# The checksum file is published next to the DMG; install.sh verifies the
+# download against it.
+(cd "$ROOT/dist" && shasum -a 256 "$(basename "$DMG")" > "$(basename "$DMG").sha256")
+cat "$DMG.sha256"
 echo "==> Built $DMG"
