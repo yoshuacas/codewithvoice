@@ -231,6 +231,18 @@ onboarding (the Permissions tab stands in for it).
 
 ## Phase 8: distribution (ongoing)
 
+**Status 2026-12-08.** Version 0.9.1 is published as the first GitHub release.
+David decided against the paid Apple Developer Program, so releases are signed
+with the local self-signed certificate and are not notarized. `install.sh`
+installs the latest release with one Terminal command and no macOS warning; a
+DMG downloaded in a browser still needs "Open Anyway". The build removes the
+build machine's paths from the bundle and fails if any remain. Not built: an
+in-app update check and the version in the menu.
+
+The documentation was rewritten for 0.9.1 with one term per concept (see
+`docs/reference/glossary.md`), a landing page, and new privacy, architecture,
+and microphone-handling pages.
+
 Developer ID signing and notarization (the seam exists in `build-app.sh`), an
 in-app update check (Sparkle or a simple GitHub-releases check), and a version
 display in the menu.
