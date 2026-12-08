@@ -1,35 +1,22 @@
-# How to start codewithvoice at login
+# Start at login
 
-**Goal:** have the bar running after every reboot without keeping a terminal
-window open.
+## The installed app
 
-There is no code-signed `.app` bundle yet, so the practical option is a small
-launcher script registered as a Login Item.
+Click the menu bar icon, open **Settings… → General**, and turn on **Start at login**. CodeWithVoice registers itself as a Login Item, which you can also see under **System Settings → General → Login Items & Extensions**. Turn the switch off to remove it.
 
-## 1. Create a launcher
+## A source checkout
+
+The **Start at login** switch appears only in the installed app, because macOS registers Login Items for app bundles. From a source checkout, use the script:
 
 ```bash
-cat > ~/bin/codewithvoice-launch.command <<'EOF'
-#!/bin/zsh
-cd /path/to/codewithvoice
-exec uv run python -m voicebar
-EOF
-chmod +x ~/bin/codewithvoice-launch.command
+make login          # register the Login Item
+make login-remove   # remove it
 ```
 
-Replace `/path/to/codewithvoice` with your clone location.
+`make login` writes a `start.command` launcher in the repository and registers it as a Login Item. You can run it again at any time. To check the current state:
 
-## 2. Register it
+```bash
+./scripts/login-item.sh status
+```
 
-**System Settings → General → Login Items & Extensions → Open at Login → +** and
-select the `.command` file.
-
-## Caveat: permissions follow the host app
-
-`.command` files open in Terminal, so the Microphone / Accessibility /
-Input Monitoring grants must be on **Terminal** (see
-[How to fix hotkeys that do nothing](fix-permissions.md)). If you normally run
-from iTerm, you'll be granting a second set for Terminal.
-
-A proper code-signed `.app` bundle — which would own its permissions and skip
-the terminal entirely — is on the roadmap but not built yet.
+macOS opens `.command` files in Terminal, so the Microphone, Accessibility, and Input Monitoring permissions must be allowed for **Terminal**. If you usually run CodeWithVoice from another terminal app, you will allow them a second time for Terminal. The installed app holds its own permissions and doesn't have this problem.

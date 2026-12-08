@@ -1,8 +1,6 @@
-# How to change the speaking voice
+# Change the speaking voice
 
-**Goal:** pick a different Kokoro voice for the ⌃⌥S speak-selection feature.
-
-Menu bar `●` → **Voice** → choose one:
+CodeWithVoice uses one voice for ⌃⌥S and for spoken summaries. To change it, click the menu bar icon, open **Settings… → General**, and choose from the **Voice** list.
 
 | Voice | Description |
 |---|---|
@@ -15,9 +13,6 @@ Menu bar `●` → **Voice** → choose one:
 | `bf_emma` | British female |
 | `bm_george` | British male |
 
-The choice takes effect on the next ⌃⌥S press and persists across restarts in
-`~/.config/codewithvoice/config.json` as `"voice"`.
+The new voice is used the next time CodeWithVoice speaks.
 
-All voices are American/British English; the Kokoro pipeline is initialized
-with `lang_code="a"` (American English G2P). Other languages are not exposed
-in the UI.
+All eight voices speak English, and CodeWithVoice pronounces text with American English rules. It doesn't offer voices for other languages.

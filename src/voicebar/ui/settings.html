@@ -1,0 +1,440 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>CodeWithVoice Settings</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f5f5f7; --panel: #ffffff; --text: #1d1d1f; --muted: #6e6e73;
+    --line: #d9d9de; --accent: #0a66d8; --accent-text: #ffffff;
+    --ok: #1a7f37; --warn: #9a6700; --bad: #c62828; --side: #ececf0; --field: #ffffff;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #1e1e20; --panel: #2a2a2d; --text: #f2f2f4; --muted: #a0a0a8;
+      --line: #3d3d42; --accent: #4c9dff; --accent-text: #0b0b0c;
+      --ok: #5fd07a; --warn: #e3b341; --bad: #ff7b72; --side: #252528; --field: #1e1e20;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+    color: var(--text); background: var(--bg); display: flex;
+    -webkit-user-select: none; user-select: none; cursor: default;
+  }
+  nav { width: 168px; background: var(--side); border-right: 1px solid var(--line); padding: 14px 8px; flex: none; }
+  nav button {
+    display: block; width: 100%; text-align: left; border: 0; background: none; color: var(--text);
+    font: inherit; padding: 7px 10px; border-radius: 6px; margin-bottom: 2px;
+  }
+  nav button.on { background: var(--accent); color: var(--accent-text); }
+  main { flex: 1; overflow-y: auto; padding: 22px 26px 40px; }
+  section { display: none; max-width: 640px; }
+  section.on { display: block; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  h2 { font-size: 13px; margin: 22px 0 8px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+  p.lead { color: var(--muted); margin: 0 0 14px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+  .row { display: flex; align-items: center; gap: 14px; padding: 11px 14px; border-top: 1px solid var(--line); }
+  .row:first-child { border-top: 0; }
+  .row .label { flex: 1; min-width: 0; }
+  .row .label small { display: block; color: var(--muted); margin-top: 2px; }
+  select, input[type=text], input[type=number], input[type=search], textarea {
+    font: inherit; color: var(--text); background: var(--field); border: 1px solid var(--line);
+    border-radius: 6px; padding: 5px 8px; -webkit-user-select: text; user-select: text;
+  }
+  select { max-width: 260px; }
+  input[type=text] { width: 230px; }
+  input[type=number] { width: 70px; }
+  textarea { width: 100%; height: 170px; resize: vertical; font: 12px/1.5 ui-monospace, Menlo, monospace; display: block; }
+  button.btn {
+    font: inherit; border: 1px solid var(--line); background: var(--panel); color: var(--text);
+    border-radius: 6px; padding: 5px 12px;
+  }
+  button.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+  button.btn:disabled { opacity: .5; }
+  /* switch */
+  .sw { position: relative; width: 38px; height: 22px; flex: none; }
+  .sw input { opacity: 0; width: 100%; height: 100%; margin: 0; position: absolute; z-index: 1; }
+  .sw span { position: absolute; inset: 0; background: var(--line); border-radius: 11px; transition: background .15s; }
+  .sw span::after {
+    content: ""; position: absolute; width: 18px; height: 18px; left: 2px; top: 2px;
+    background: #fff; border-radius: 50%; transition: transform .15s; box-shadow: 0 1px 2px rgba(0,0,0,.3);
+  }
+  .sw input:checked + span { background: var(--accent); }
+  .sw input:checked + span::after { transform: translateX(16px); }
+  .sw input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .note { color: var(--muted); margin: 8px 2px 0; }
+  .msg { margin: 8px 2px 0; min-height: 18px; }
+  .msg.ok { color: var(--ok); } .msg.bad { color: var(--bad); } .msg.warn { color: var(--warn); }
+  .banner { border-radius: 8px; padding: 9px 12px; margin: 0 0 14px; border: 1px solid var(--warn); color: var(--warn); display: none; }
+  .banner.on { display: block; }
+  .editor { padding: 12px 14px; border-top: 1px solid var(--line); }
+  .editor:first-child { border-top: 0; }
+  .editor .bar { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+  .editor .bar .msg { margin: 0; flex: 1; }
+  table { width: 100%; border-collapse: collapse; }
+  td, th { padding: 7px 14px; border-top: 1px solid var(--line); text-align: left; vertical-align: middle; }
+  tr:first-child td, tr:first-child th { border-top: 0; }
+  th { color: var(--muted); font-weight: 500; }
+  code, .mono { font: 12px ui-monospace, Menlo, monospace; -webkit-user-select: text; user-select: text; }
+  .stats { display: flex; gap: 10px; margin-bottom: 14px; }
+  .stat { flex: 1; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+  .stat b { display: block; font-size: 20px; font-weight: 600; }
+  .stat span { color: var(--muted); }
+  .hist { padding: 10px 14px; border-top: 1px solid var(--line); }
+  .hist:first-child { border-top: 0; }
+  .hist .meta { color: var(--muted); display: flex; gap: 10px; align-items: center; margin-bottom: 3px; }
+  .hist .meta .sp { flex: 1; }
+  .hist .text { white-space: pre-wrap; -webkit-user-select: text; user-select: text; cursor: text; }
+  .hist .raw { color: var(--muted); margin-top: 4px; white-space: pre-wrap; -webkit-user-select: text; user-select: text; }
+  .link { border: 0; background: none; color: var(--accent); font: inherit; padding: 0; }
+  .pill { border-radius: 10px; padding: 1px 8px; font-size: 12px; border: 1px solid currentColor; }
+  .pill.granted { color: var(--ok); } .pill.denied { color: var(--bad); } .pill.other { color: var(--warn); }
+  .empty { padding: 18px 14px; color: var(--muted); }
+  .toolbar { display: flex; gap: 10px; align-items: center; margin-bottom: 10px; }
+  .toolbar input[type=search] { flex: 1; }
+</style>
+</head>
+<body>
+<nav id="nav"></nav>
+<main>
+  <section id="general">
+    <h1>General</h1><p class="lead">How the app looks and behaves around dictation.</p>
+    <div class="card">
+      <div class="row" id="row-login"><div class="label">Start at login</div><label class="sw"><input type="checkbox" data-key="start_at_login"><span></span></label></div>
+      <div class="row"><div class="label">Flow Bar<small>The floating pill that shows the mic level, your words, and status.</small></div><label class="sw"><input type="checkbox" data-key="overlay"><span></span></label></div>
+      <div class="row"><div class="label">Hide the Flow Bar from screen sharing<small>Takes effect after you relaunch the app.</small></div><label class="sw"><input type="checkbox" data-key="overlay_hidden_from_capture"><span></span></label></div>
+      <div class="row"><div class="label">Sounds<small>A short cue when recording starts and stops.</small></div><label class="sw"><input type="checkbox" data-key="sounds"><span></span></label></div>
+      <div class="row"><div class="label">Lower the volume while dictating<small>Turns the system volume down during a recording so music is not transcribed, then puts it back.</small></div><label class="sw"><input type="checkbox" data-key="duck_audio"><span></span></label></div>
+    </div>
+    <h2>Speaking</h2>
+    <div class="card">
+      <div class="row"><div class="label">Voice<small>Used for ⌃⌥S and spoken summaries.</small></div><select data-key="voice" data-options="voices"></select></div>
+      <div class="row"><div class="label">Mute spoken summaries<small>Silences summaries from Claude Code. ⌃⌥S still speaks the selection.</small></div><label class="sw"><input type="checkbox" data-key="mute_summaries"><span></span></label></div>
+    </div>
+  </section>
+
+  <section id="dictation">
+    <h1>Dictation</h1><p class="lead">Hold the dictation key and speak. Press Esc to cancel. Press ⌃⌥V to paste your last dictation again.</p>
+    <div class="card">
+      <div class="row"><div class="label">Dictation key<small>Hold it to dictate.</small></div><select data-key="ptt_key" data-options="ptt_keys"></select></div>
+      <div class="row"><div class="label">Hands-free with a double-tap<small>Tap the dictation key twice to start, speak with your hands free, and tap once to finish. Stops by itself after 10 minutes.</small></div><label class="sw"><input type="checkbox" data-key="hands_free"><span></span></label></div>
+    </div>
+    <h2>Input</h2>
+    <div class="card">
+      <div class="row"><div class="label">Microphone</div><select data-key="input_device" id="mic"></select></div>
+      <div class="row"><div class="label">Language<small>A fixed language is more reliable than auto-detect on short clips.</small></div><select data-key="language" data-options="languages"></select></div>
+      <div class="row"><div class="label">Speech model<small>Larger models know more names but are about three times slower. The first switch downloads the model.</small></div><select data-key="asr_model" data-options="models"></select></div>
+    </div>
+    <div class="msg" id="msg-dictation"></div>
+    <h2>How text appears</h2>
+    <div class="card">
+      <div class="row"><div class="label">Live typing<small>On: words are typed as you speak, exactly as heard. Off: words show in the Flow Bar and the cleaned-up text is pasted when you release the key. Text cleanup and AI edit need this off.</small></div><label class="sw"><input type="checkbox" data-key="live_typing"><span></span></label></div>
+    </div>
+  </section>
+
+  <section id="cleanup">
+    <h1>Text cleanup</h1><p class="lead">Rules applied before the text is pasted.</p>
+    <div class="banner" id="banner-live">Live typing is on, so these rules are not applied. Turn it off under Dictation.</div>
+    <div class="card">
+      <div class="row"><div class="label">Remove filler words<small>"Um, so, uh, we need a plan" becomes "So, we need a plan".</small></div><label class="sw"><input type="checkbox" data-key="remove_fillers"><span></span></label></div>
+      <div class="row"><div class="label">Spoken punctuation<small>Say "comma", "question mark", "new line", "new paragraph".</small></div><label class="sw"><input type="checkbox" data-key="spoken_punctuation"><span></span></label></div>
+      <div class="row"><div class="label">Numbered lists<small>"One, ship it. Two, test it." becomes a numbered list.</small></div><label class="sw"><input type="checkbox" data-key="format_lists"><span></span></label></div>
+    </div>
+  </section>
+
+  <section id="words">
+    <h1>Words</h1><p class="lead">Teach the app your names, corrections, and shortcuts. Changes apply to the next dictation.</p>
+    <div class="card">
+      <div class="editor"><b>Vocabulary</b><div class="note" style="margin:2px 0 8px">Names and terms the speech model should expect, one per line.</div>
+        <textarea data-file="vocabulary" spellcheck="false"></textarea>
+        <div class="bar"><div class="msg"></div><button class="btn primary" data-save="vocabulary">Save</button></div></div>
+      <div class="editor"><b>Dictionary</b><div class="note" style="margin:2px 0 8px">Fix words it keeps getting wrong: <code>what it hears -&gt; what you want</code>. Applied when Live typing is off.</div>
+        <textarea data-file="dictionary" spellcheck="false"></textarea>
+        <div class="bar"><div class="msg"></div><button class="btn primary" data-save="dictionary">Save</button></div></div>
+      <div class="editor"><b>Snippets</b><div class="note" style="margin:2px 0 8px">Say a phrase, get longer text: <code>trigger phrase -&gt; text to type</code>. Write <code>\n</code> for a line break. Applied when Live typing is off.</div>
+        <textarea data-file="snippets" spellcheck="false"></textarea>
+        <div class="bar"><div class="msg"></div><button class="btn primary" data-save="snippets">Save</button></div></div>
+    </div>
+  </section>
+
+  <section id="ai">
+    <h1>AI</h1><p class="lead">These features send text to Claude on Amazon Bedrock, through your own AWS account. With both off, nothing you dictate leaves this Mac.</p>
+    <div class="banner" id="banner-ai"></div>
+    <div class="card">
+      <div class="row"><div class="label">AI edit<small>Removes fillers and false starts, applies corrections you make mid-sentence, and matches the tone to the app. Needs Live typing off.</small></div><label class="sw"><input type="checkbox" data-key="ai_edit"><span></span></label></div>
+      <div class="row"><div class="label">Command Mode<small>Select text, hold the dictation key, press Right Shift, and say what to do with it.</small></div><label class="sw"><input type="checkbox" data-key="command_mode"><span></span></label></div>
+    </div>
+    <h2>Connection</h2>
+    <div class="card">
+      <div class="row"><div class="label">AWS profile<small>Leave empty to use your default AWS credentials.</small></div><input type="text" data-key="ai_aws_profile" data-nullable="1" spellcheck="false"></div>
+      <div class="row"><div class="label">Region</div><input type="text" data-key="ai_aws_region" spellcheck="false"></div>
+      <div class="row"><div class="label">Model</div><input type="text" data-key="ai_model" spellcheck="false"></div>
+      <div class="row"><div class="label msg" id="msg-ai" style="margin:0"></div><button class="btn" id="test-ai">Test connection</button></div>
+    </div>
+    <h2>Style per app</h2>
+    <p class="note" style="margin:0 2px 8px">AI edit adjusts tone to the app you are typing into. Choose <b>off</b> to never send that app's text to Claude. Apps not listed use <b>neutral</b>.</p>
+    <div class="card"><table id="styles"></table></div>
+    <div class="toolbar" style="margin-top:10px">
+      <input type="text" id="style-app" placeholder="App bundle id, e.g. com.apple.Notes" spellcheck="false" style="flex:1">
+      <select id="style-new"></select><button class="btn" id="style-add">Add</button>
+    </div>
+    <div class="msg" id="msg-styles"></div>
+  </section>
+
+  <section id="history">
+    <h1>History</h1><p class="lead">What you dictated, stored only on this Mac.</p>
+    <div class="stats" id="stats"></div>
+    <div class="card" style="margin-bottom:14px">
+      <div class="row"><div class="label">Keep history</div><label class="sw"><input type="checkbox" data-key="history"><span></span></label></div>
+      <div class="row"><div class="label">Delete entries after<small>Days.</small></div><input type="number" min="1" max="3650" data-key="history_days"></div>
+    </div>
+    <div class="toolbar"><input type="search" id="hist-q" placeholder="Search history"><button class="btn" id="hist-clear">Delete all</button></div>
+    <div class="card" id="hist-list"></div>
+  </section>
+
+  <section id="permissions">
+    <h1>Permissions</h1><p class="lead">macOS has to allow three things before dictation works. After changing one, quit and reopen the app.</p>
+    <div class="card" id="perm-list"></div>
+    <div style="margin-top:10px"><button class="btn" id="perm-refresh">Check again</button></div>
+  </section>
+
+  <section id="about">
+    <h1>About</h1><p class="lead" id="about-version"></p>
+    <div class="card">
+      <div class="row"><div class="label">Status<small id="about-status"></small></div></div>
+      <div class="row"><div class="label">Log file<small class="mono" id="about-log"></small></div><button class="btn" data-reveal="log">Show in Finder</button></div>
+      <div class="row"><div class="label">Save clips for benchmarking<small>Saves each dictation's audio and text to <span class="mono" id="about-clips"></span>.</small></div><label class="sw"><input type="checkbox" data-key="save_clips"><span></span></label></div>
+    </div>
+    <div class="msg" id="msg-about"></div>
+  </section>
+</main>
+
+<script>
+"use strict";
+const TABS = [["general","General"],["dictation","Dictation"],["cleanup","Text cleanup"],["words","Words"],
+              ["ai","AI"],["history","History"],["permissions","Permissions"],["about","About"]];
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+let state = null, seq = 0;
+const pending = {};
+
+function call(method, params = {}) {
+  return new Promise(resolve => {
+    const id = ++seq;
+    pending[id] = resolve;
+    window.webkit.messageHandlers.cwv.postMessage(JSON.stringify({id, method, params}));
+  });
+}
+window.__cwvReply = (id, result) => { const r = pending[id]; delete pending[id]; if (r) r(result); };
+
+function el(tag, attrs = {}, ...kids) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "class") node.className = v; else if (k === "text") node.textContent = v;
+    else if (k.startsWith("on")) node.addEventListener(k.slice(2), v); else node.setAttribute(k, v);
+  }
+  for (const kid of kids) node.append(kid);
+  return node;
+}
+function say(node, text, kind = "") { node.textContent = text || ""; node.className = "msg " + kind; }
+
+function show(tab) {
+  if (!TABS.some(t => t[0] === tab)) tab = "general";
+  $$("section").forEach(s => s.classList.toggle("on", s.id === tab));
+  $$("nav button").forEach(b => b.classList.toggle("on", b.dataset.tab === tab));
+  if (tab === "history") loadHistory();
+  if (tab === "permissions" || tab === "about") refresh();
+}
+window.cwvShow = show;
+
+function fillSelect(select, options, value) {
+  select.replaceChildren(...options.map(o => {
+    const opt = el("option", {value: o.value === null ? "" : o.value, text: o.label});
+    return opt;
+  }));
+  select.value = value === null || value === undefined ? "" : value;
+}
+
+function render() {
+  const cfg = state.config, opts = state.options;
+  $("#row-login").style.display = state.start_at_login === null ? "none" : "";
+  for (const input of $$("[data-key]")) {
+    const key = input.dataset.key;
+    const value = key === "start_at_login" ? state.start_at_login : cfg[key];
+    if (input.type === "checkbox") input.checked = !!value;
+    else if (input.tagName === "SELECT") {
+      if (key === "input_device") {
+        const mics = opts.mics.map(m => ({label: m, value: m}));
+        if (value && !opts.mics.includes(value)) mics.push({label: value + " (not connected)", value});
+        fillSelect(input, [{label: "System default", value: null}, ...mics], value);
+      } else if (key === "voice") fillSelect(input, opts.voices.map(v => ({label: v, value: v})), value);
+      else fillSelect(input, opts[input.dataset.options], value);
+    } else if (document.activeElement !== input) input.value = value === null || value === undefined ? "" : value;
+  }
+  for (const area of $$("[data-file]")) {
+    if (document.activeElement !== area && !area.dataset.dirty) area.value = state.files[area.dataset.file];
+  }
+  $("#banner-live").classList.toggle("on", !!cfg.live_typing);
+  const aiOn = cfg.ai_edit || cfg.command_mode;
+  const banner = $("#banner-ai");
+  if (aiOn && state.ai_error) { banner.textContent = "Claude can't be reached right now, so basic cleanup is used instead: " + state.ai_error; banner.classList.add("on"); }
+  else if (cfg.ai_edit && cfg.live_typing) { banner.textContent = "AI edit is on but Live typing is also on, so AI edit is not applied. Turn Live typing off under Dictation."; banner.classList.add("on"); }
+  else banner.classList.remove("on");
+  renderStyles(); renderStats(state.stats); renderPermissions();
+  $("#about-version").textContent = "CodeWithVoice " + state.version + (state.bundled ? "" : " (running from source)");
+  $("#about-status").textContent = state.status;
+  $("#about-log").textContent = state.paths.log;
+  $("#about-clips").textContent = state.paths.clips;
+}
+
+async function refresh() { state = (await call("state")).state; render(); }
+
+async function setKey(key, value, msgNode) {
+  const result = await call("set", {key, value});
+  state = result.state; render();
+  if (msgNode) say(msgNode, result.error || "", result.error ? "bad" : "");
+  return !result.error;
+}
+
+function msgFor(input) {
+  const section = input.closest("section");
+  return $("#msg-" + section.id) || null;
+}
+
+document.addEventListener("change", event => {
+  const input = event.target;
+  const key = input.dataset && input.dataset.key;
+  if (!key) return;
+  let value;
+  if (input.type === "checkbox") value = input.checked;
+  else if (input.type === "number") value = parseInt(input.value, 10);
+  else { value = input.value.trim(); if ((input.dataset.nullable || input.id === "mic") && value === "") value = null; }
+  setKey(key, value, msgFor(input));
+});
+
+// ---- Words: file editors
+document.addEventListener("input", event => { if (event.target.dataset && event.target.dataset.file) event.target.dataset.dirty = "1"; });
+document.addEventListener("click", async event => {
+  const button = event.target.closest("button");
+  if (!button) return;
+  if (button.dataset.save) {
+    const kind = button.dataset.save, area = $(`[data-file="${kind}"]`), msg = $(".msg", button.parentNode);
+    const result = await call("save_file", {kind, text: area.value});
+    if (!result.error) { delete area.dataset.dirty; state.files[kind] = area.value; }
+    say(msg, result.error || "Saved", result.error ? "bad" : "ok");
+  } else if (button.dataset.reveal) {
+    const result = await call("reveal", {what: button.dataset.reveal});
+    say($("#msg-about"), result.error || "", "bad");
+  }
+});
+
+// ---- AI
+$("#test-ai").addEventListener("click", async () => {
+  const msg = $("#msg-ai"), button = $("#test-ai");
+  button.disabled = true; say(msg, "Asking Claude…");
+  const result = await call("test_ai");
+  button.disabled = false;
+  say(msg, result.error ? "Failed: " + result.error : "Claude answered. The connection works.", result.error ? "bad" : "ok");
+  refresh();
+});
+
+function effectiveStyles() {
+  const rows = {};
+  for (const [app, style] of Object.entries(state.default_styles)) rows[app] = {style, isDefault: true, def: style};
+  for (const [app, style] of Object.entries(state.config.styles || {})) rows[app] = {style, isDefault: false, def: state.default_styles[app] || null};
+  return rows;
+}
+function renderStyles() {
+  const table = $("#styles"), rows = effectiveStyles();
+  const styleOptions = state.options.styles.map(s => ({label: s, value: s}));
+  table.replaceChildren(el("tr", {}, el("th", {text: "App"}), el("th", {text: "Style"}), el("th", {})));
+  for (const app of Object.keys(rows).sort()) {
+    const row = rows[app];
+    const select = el("select", {});
+    fillSelect(select, styleOptions, row.style);
+    select.addEventListener("change", () => saveStyle(app, select.value));
+    const reset = row.isDefault ? "" : el("button", {class: "link", text: row.def ? "Reset" : "Remove", onclick: () => saveStyle(app, null)});
+    table.append(el("tr", {}, el("td", {class: "mono", text: app}), el("td", {}, select), el("td", {}, reset)));
+  }
+  fillSelect($("#style-new"), styleOptions, "neutral");
+}
+async function saveStyle(app, style) {
+  const styles = {...(state.config.styles || {})};
+  if (style === null || style === state.default_styles[app]) delete styles[app]; else styles[app] = style;
+  await setKey("styles", styles, $("#msg-styles"));
+}
+$("#style-add").addEventListener("click", async () => {
+  const input = $("#style-app"), app = input.value.trim();
+  if (!app) { say($("#msg-styles"), "Enter the app's bundle id first.", "bad"); return; }
+  await saveStyle(app, $("#style-new").value);
+  input.value = "";
+});
+
+// ---- History
+function renderStats(stats) {
+  const minutes = Math.round(stats.seconds / 60);
+  const cells = [[stats.count.toLocaleString(), "dictations"], [stats.words.toLocaleString(), "words"],
+                 [minutes.toLocaleString(), "minutes spoken"], [stats.wpm || "–", "words per minute"]];
+  $("#stats").replaceChildren(...cells.map(([n, label]) => el("div", {class: "stat"}, el("b", {text: n}), el("span", {text: label}))));
+}
+function when(ts) {
+  return new Date(ts * 1000).toLocaleString([], {month: "short", day: "numeric", hour: "numeric", minute: "2-digit"});
+}
+async function loadHistory() {
+  const result = await call("history", {query: $("#hist-q").value});
+  renderStats(result.stats);
+  const list = $("#hist-list");
+  if (!result.rows.length) {
+    list.replaceChildren(el("div", {class: "empty", text: $("#hist-q").value ? "Nothing matches that search." : "No dictations yet. They appear here after you dictate."}));
+    return;
+  }
+  list.replaceChildren(...result.rows.map(row => {
+    const copy = el("button", {class: "link", text: "Copy", onclick: async () => { await call("copy", {text: row.final}); copy.textContent = "Copied"; setTimeout(() => copy.textContent = "Copy", 1200); }});
+    const del = el("button", {class: "link", text: "Delete", onclick: async () => { await call("history_delete", {id: row.id}); loadHistory(); }});
+    const meta = el("div", {class: "meta"}, el("span", {text: when(row.ts)}), el("span", {class: "mono", text: row.app || ""}),
+                    el("span", {text: row.mode === "command" ? "Command Mode" : ""}), el("span", {class: "sp"}), copy, del);
+    const item = el("div", {class: "hist"}, meta, el("div", {class: "text", text: row.final}));
+    if (row.raw && row.raw !== row.final) item.append(el("div", {class: "raw", text: (row.mode === "command" ? "Instruction: " : "Heard: ") + row.raw}));
+    return item;
+  }));
+}
+let searchTimer = null;
+$("#hist-q").addEventListener("input", () => { clearTimeout(searchTimer); searchTimer = setTimeout(loadHistory, 200); });
+let clearArmed = false;
+$("#hist-clear").addEventListener("click", async () => {
+  const button = $("#hist-clear");
+  if (!clearArmed) { clearArmed = true; button.textContent = "Click again to delete all"; setTimeout(() => { clearArmed = false; button.textContent = "Delete all"; }, 4000); return; }
+  clearArmed = false; button.textContent = "Delete all";
+  await call("history_clear"); loadHistory();
+});
+
+// ---- Permissions
+const PERMS = [["microphone", "Microphone", "To hear you."],
+               ["input_monitoring", "Input Monitoring", "To notice when you hold the dictation key."],
+               ["accessibility", "Accessibility", "To type and paste the text into other apps."]];
+const PERM_TEXT = {granted: "Allowed", denied: "Not allowed", not_determined: "Not asked yet", unknown: "Unknown"};
+function renderPermissions() {
+  $("#perm-list").replaceChildren(...PERMS.map(([key, name, why]) => {
+    const status = state.permissions[key];
+    const kind = status === "granted" ? "granted" : status === "denied" ? "denied" : "other";
+    return el("div", {class: "row"}, el("div", {class: "label"}, name, el("small", {text: why})),
+      el("span", {class: "pill " + kind, text: PERM_TEXT[status] || status}),
+      el("button", {class: "btn", text: "Open System Settings", onclick: () => call("open_privacy", {name: key})}));
+  }));
+}
+$("#perm-refresh").addEventListener("click", refresh);
+
+// ---- start
+$("#nav").replaceChildren(...TABS.map(([id, label]) => el("button", {"data-tab": id, text: label, onclick: () => show(id)})));
+(async () => {
+  const ready = await call("ready");
+  await refresh();
+  show(ready.tab);
+})();
+</script>
+</body>
+</html>
