@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Claude Code Stop hook: speak a one-sentence summary of the turn.
 
-Reads the Stop-hook JSON from stdin (which carries a `transcript_path`, not
-the message itself), pulls the last assistant turn out of that transcript,
-summarizes it with a fast model via `claude -p`, and drops the result into
-the codewithvoice speak spool, where a running bar app picks it up and speaks
-it through Kokoro. Stdlib-only; degrades to the first sentences of the
+Reads the Stop-hook JSON from stdin, takes the reply that ended the turn
+(from the payload when Claude Code provides it, otherwise from the transcript
+at `transcript_path`), summarizes it with a fast model via `claude -p`, and
+drops the result into the codewithvoice speak spool, where the running
+CodeWithVoice app picks it up and speaks it through Kokoro. Stdlib-only; degrades to the first sentences of the
 response if the summarizer call fails.
 
 Register in settings.json (each Stop entry is a {matcher?, hooks:[...]} group):
@@ -20,6 +20,7 @@ import json
 import re
 import subprocess
 import sys
+import time
 import uuid
 from pathlib import Path
 
@@ -35,36 +36,94 @@ PROMPT = (
 )
 
 
-def final_text(payload: dict) -> str:
-    """Text of the last assistant turn.
+# How long to wait for this turn's reply to reach the transcript file, and how
+# often to look. Claude Code runs the Stop hook before it has finished
+# writing the turn to disk, so the newest entry on disk can still be the
+# previous turn's reply (observed 2026-12-07: every summary described the
+# reply before the one just given).
+TRANSCRIPT_WAIT_SECONDS = 6.0
+TRANSCRIPT_POLL_SECONDS = 0.25
 
-    The Stop-hook payload does NOT carry the message inline — it gives a
-    `transcript_path` to a JSONL conversation log. Read it, find the last
-    `type == "assistant"` entry, and join its `message.content` text blocks.
-    """
-    path = payload.get("transcript_path")
-    if not path:
+
+def _text_blocks(entry: dict) -> str:
+    content = entry.get("message", {}).get("content")
+    if not isinstance(content, list):
         return ""
-    try:
-        lines = Path(path).read_text(encoding="utf-8").splitlines()
-    except OSError:
-        return ""
-    last_blocks: list = []
+    return "\n".join(
+        b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text"
+    ).strip()
+
+
+def _is_user_prompt(entry: dict) -> bool:
+    """A message the user typed, as opposed to a tool result or a note the
+    harness inserted (both are also logged with type "user")."""
+    if entry.get("type") != "user" or entry.get("isMeta") or entry.get("isSidechain"):
+        return False
+    content = entry.get("message", {}).get("content")
+    if isinstance(content, str):
+        return bool(content.strip())
+    if isinstance(content, list):
+        kinds = {b.get("type") for b in content if isinstance(b, dict)}
+        return "text" in kinds and "tool_result" not in kinds
+    return False
+
+
+def reply_after_last_prompt(lines: list[str]) -> str:
+    """The last assistant text that comes after the user's latest prompt, or
+    "" if this turn's reply is not in the transcript yet."""
+    reply = ""
     for line in lines:
         try:
             entry = json.loads(line)
         except json.JSONDecodeError:
             continue
-        if entry.get("type") != "assistant":
+        if not isinstance(entry, dict):
             continue
-        content = entry.get("message", {}).get("content", [])
-        if isinstance(content, list):
-            last_blocks = content
-    return "\n".join(
-        b.get("text", "")
-        for b in last_blocks
-        if isinstance(b, dict) and b.get("type") == "text"
-    ).strip()
+        if _is_user_prompt(entry):
+            reply = ""  # a new turn: forget the reply to the earlier prompt
+        elif entry.get("type") == "assistant" and not entry.get("isSidechain"):
+            text = _text_blocks(entry)
+            if text:
+                reply = text
+    return reply
+
+
+def final_text(
+    payload: dict,
+    wait: float = TRANSCRIPT_WAIT_SECONDS,
+    poll: float = TRANSCRIPT_POLL_SECONDS,
+) -> str:
+    """Text of the reply that ended this turn.
+
+    Newer Claude Code versions put it in the payload as
+    `last_assistant_message`. Otherwise it has to come from the JSONL
+    transcript at `transcript_path`, which may not contain this turn yet:
+    wait until a reply appears after the latest prompt and the file has
+    stopped growing. If none arrives in time, return "" — saying nothing is
+    better than summarizing the previous reply.
+    """
+    inline = payload.get("last_assistant_message")
+    if isinstance(inline, str) and inline.strip():
+        return inline.strip()
+    path = payload.get("transcript_path")
+    if not path:
+        return ""
+    deadline = time.monotonic() + wait
+    previous_size = -1
+    while True:
+        try:
+            raw = Path(path).read_text(encoding="utf-8")
+        except OSError:
+            return ""
+        reply = reply_after_last_prompt(raw.splitlines())
+        # Two reads of the same size mean the turn has been written out, so
+        # the reply found is the final one and not an earlier note in the turn.
+        if reply and len(raw) == previous_size:
+            return reply
+        previous_size = len(raw)
+        if time.monotonic() >= deadline:
+            return ""
+        time.sleep(poll)
 
 
 def summarize(text: str) -> str | None:

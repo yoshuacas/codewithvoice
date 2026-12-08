@@ -102,3 +102,7 @@ Before speaking, CodeWithVoice removes Markdown formatting and replaces code blo
 3. Run `codewithvoice-speak "test"`. If you hear it, the app is working and the hook isn't registered or not running.
 4. Start a new Claude Code session. Hooks added during a session aren't loaded.
 5. CodeWithVoice discards a summary older than 30 seconds, so that it doesn't read out every summary written while it was closed.
+
+## If the summary describes the previous reply
+
+Copies of the hook downloaded before December 7, 2026 read Claude Code's transcript before the newest reply had been written to it. Download the hook again with the `curl` command in step 1.
